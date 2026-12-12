@@ -1,5 +1,5 @@
 // Offline-Speicher für Gem TD. Bei Updates die Versionsnummer erhöhen.
-const CACHE = 'gemtd-v3';
+const CACHE = 'gemtd-v4';
 const FILES = ['./', 'index.html', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)).then(() => self.skipWaiting()));

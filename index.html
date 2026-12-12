@@ -74,7 +74,10 @@ html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font:15px/
 .ing{display:flex;flex-wrap:wrap;gap:4px;margin:4px 0}
 .chip{display:inline-flex;align-items:center;gap:3px;background:#0b1022;border:1px solid #26305a;border-radius:8px;padding:2px 7px 2px 2px;font-size:12.5px}
 .chip img{width:20px;height:20px}
-.chip.have{border-color:var(--green)}
+.chip.have{border-color:var(--green);color:#bff5d4}
+.chip.newc{border-color:var(--gold);color:#ffe7a6}
+.chip.miss{opacity:.55}
+.goal{display:flex;flex-wrap:wrap;align-items:center;gap:4px;margin:0 0 6px;font-size:13.5px}
 .upl{font-size:12.5px;color:#c9cfe2;margin-top:3px}
 table{width:100%;border-collapse:collapse;font-size:13.5px}
 td,th{padding:6px 4px;border-bottom:1px solid #232d50;text-align:left}
@@ -152,6 +155,7 @@ const DEFAULTS = {
   extraStonesPerRound: 1,  // max. Extra-Steine pro Runde
   interestPct: 5,          // Zinsen nach jeder Welle in %
   interestMax: 50,         // max. Zinsen pro Welle
+  oldComboCost: 0,         // Kosten für Rezept/Kombi mit Türmen aus früheren Runden
   panelHeight: 30,         // Höhe des unteren Panels in % der Bildschirmhöhe
   bossHpMult: 12,          // Boss-LP = normale LP x Faktor
   finalBossHpMult: 25,     // Endboss-LP = normale LP x Faktor
@@ -513,33 +517,56 @@ function placeStone(x,y){
   updatePanel();save();
 }
 function cands(){return S.towers.filter(t=>t.cand)}
-function recipeMatch(r,cs,must){
-  const used=new Set();let mustUsed=false;
-  for(const code of r.in){const{t,q}=gemCode(code);let pick=null;
-    if(!mustUsed&&must&&must.kind==='gem'&&must.t===t&&must.q===q)pick=must;
-    else pick=cs.find(c=>!used.has(c.id)&&c!==must&&c.kind==='gem'&&c.t===t&&c.q===q);
-    if(!pick)return false;used.add(pick.id);if(pick===must)mustUsed=true}
-  return must?mustUsed:true;
+function avail(){const ch=S.phase==='choose';return S.towers.filter(t=>t.kind==='gem'&&(!t.cand||ch))}
+const oldFirst=(a,b)=>(a.cand?1:0)-(b.cand?1:0)||a.dd-b.dd;
+function pickIngr(codes,target,pool){
+  const used=[],ids=new Set(),order=codes.slice();
+  if(target){const k=order.indexOf(target.t+target.q);if(k<0)return null;order.splice(k,1);used.push(target);ids.add(target.id)}
+  for(const code of order){const{t,q}=gemCode(code);const m=pool.filter(x=>!ids.has(x.id)&&x.t===t&&x.q===q).sort(oldFirst);if(!m.length)return null;used.push(m[0]);ids.add(m[0].id)}
+  return used;
 }
-function chooseOptions(c){
-  const opts=[{act:'keep',label:'Behalten'}],cs=cands();
-  if(c.kind==='gem'){
-    const same=cs.filter(t=>t.kind==='gem'&&t.t===c.t&&t.q===c.q);
-    if(same.length>=4&&c.q<5)opts.push({act:'comb4',label:`4er-Kombi → ${QN[Math.min(5,c.q+2)]}`,hi:1});
-    if(same.length>=2&&c.q<5)opts.push({act:'comb2',label:`2er-Kombi → ${QN[c.q+1]}`,hi:1});
-    D.recipes.forEach((r,ri)=>{if(D.specials[r.out]&&recipeMatch(r,cs,c))opts.push({act:'rec',arg:ri,label:'✦ '+D.specials[r.out].name,sp:1})});
+function towerOptions(c){
+  const opts=[];if(!isBuild()||!c)return opts;const pool=avail();
+  if(S.phase==='choose'&&c.cand)opts.push({kind:'keep',label:'Behalten',target:c,used:[c]});
+  if(c.kind==='gem'&&(!c.cand||S.phase==='choose')){
+    const same=pool.filter(t=>t!==c&&t.t===c.t&&t.q===c.q).sort(oldFirst);
+    if(c.q<5&&same.length>=3)opts.push({kind:'comb',n:2,label:`4er-Kombi → ${QN[Math.min(5,c.q+2)]}`,target:c,used:[c,...same.slice(0,3)],hi:1});
+    if(c.q<5&&same.length>=1)opts.push({kind:'comb',n:1,label:`2er-Kombi → ${QN[c.q+1]}`,target:c,used:[c,same[0]],hi:1});
+    D.recipes.forEach(r=>{if(!D.specials[r.out])return;const u=pickIngr(r.in,c,pool);if(u)opts.push({kind:'rec',out:r.out,label:'✦ '+D.specials[r.out].name,target:c,used:u,sp:1})});
     const code=c.t+c.q;
-    D.upgrades.forEach((u,ui)=>{if(u.gem!==code||!D.specials[u.to])return;S.towers.filter(t=>!t.cand&&t.kind==='special'&&t.sp===u.from).forEach(t=>opts.push({act:'upg',arg:ui,arg2:t.id,label:`⬆ ${D.specials[u.from].name} → ${D.specials[u.to].name}`,sp:1}))});
+    D.upgrades.forEach(u=>{if(u.gem!==code||!D.specials[u.to])return;S.towers.filter(t=>!t.cand&&t.kind==='special'&&t.sp===u.from).forEach(t=>opts.push({kind:'upg',to:u.to,label:`⬆ ${D.specials[u.from].name} → ${D.specials[u.to].name}`,target:t,used:[t,c],sp:1}))});
+  }
+  if(c.kind==='special'&&!c.cand)D.upgrades.forEach(u=>{if(u.from!==c.sp||!D.specials[u.to])return;const g=pickIngr([u.gem],null,pool);if(g)opts.push({kind:'upg',to:u.to,label:`⬆ ${D.specials[u.to].name}`,target:c,used:[c,g[0]],sp:1})});
+  for(const o of opts){
+    o.newUsed=o.kind!=='keep'&&o.used.some(t=>t.cand);
+    o.cost=o.kind!=='keep'&&o.used.some(t=>!t.cand&&(t!==o.target||o.kind!=='upg'))?C.oldComboCost:0;
+    if(o.kind!=='keep'){if(o.newUsed&&!c.cand)o.label+=' (nutzt neuen Stein → Welle startet)';if(o.cost)o.label+=` · ${o.cost} ◆`}
   }
   return opts;
 }
 function possibleSpecials(){
-  const cs=cands(),out=new Set();
-  D.recipes.forEach(r=>{if(D.specials[r.out]&&recipeMatch(r,cs,null))out.add(D.specials[r.out].name)});
-  cs.forEach(c=>{if(c.kind!=='gem')return;const code=c.t+c.q;D.upgrades.forEach(u=>{if(u.gem===code&&D.specials[u.to]&&S.towers.some(t=>!t.cand&&t.sp===u.from))out.add('⬆ '+D.specials[u.to].name)})});
+  const out=new Set();if(!isBuild())return[];
+  for(const t of S.towers)for(const o of towerOptions(t))if(o.sp)out.add(o.kind==='rec'?D.specials[o.out].name:'⬆ '+D.specials[o.to].name);
   return[...out];
 }
-function hasSpecialOpt(c){return chooseOptions(c).some(o=>o.sp)}
+function hasSpecialOpt(c){return towerOptions(c).some(o=>o.sp)}
+let curOpts=[];
+function execOpt(o){
+  if(!o||!isBuild())return;
+  if(o.kind==='keep'){finalize(o.target);return}
+  if(o.cost&&!pay(o.cost))return;
+  const tg=o.target;
+  for(const t of o.used){if(t===tg)continue;S.grid[t.y*N+t.x]=1;S.towers=S.towers.filter(x=>x!==t);S._tmap.delete(t.id)}
+  if(o.kind==='comb'){tg.q=Math.min(5,tg.q+o.n);toast(`${D.gems[tg.t].name} · ${QN[tg.q]}`);burst(tg.x+.5,tg.y+.5,'#ffd75a',24,4)}
+  else if(o.kind==='rec'){tg.kind='special';tg.sp=o.out;delete tg.t;delete tg.q;noteSpecial(o.out);if(S.goal===o.out)S.goal=null;toast('✦ '+D.specials[o.out].name+' erschaffen!');burst(tg.x+.5,tg.y+.5,D.specials[o.out].color,40,5)}
+  else if(o.kind==='upg'){tg.sp=o.to;noteSpecial(o.to);toast('⬆ '+D.specials[o.to].name+'!');burst(tg.x+.5,tg.y+.5,D.specials[o.to].color,40,5)}
+  tg._s=null;sel=tg.id;
+  if(o.newUsed)finalize(tg.cand?tg:null);else{rebuildAll();afterBuy()}
+}
+function goalStatus(codes){
+  const pool=S.towers.filter(t=>t.kind==='gem').sort(oldFirst),ids=new Set();
+  return codes.map(code=>{const{t,q}=gemCode(code);const m=pool.find(x=>!ids.has(x.id)&&x.t===t&&x.q===q);if(!m)return'miss';ids.add(m.id);return m.cand?'newc':'have'});
+}
 function finalize(kept){
   for(const t of cands()){if(t===kept)continue;S.grid[t.y*N+t.x]=1;S._tmap.delete(t.id)}
   S.towers=S.towers.filter(t=>!t.cand||t===kept);
@@ -558,11 +585,8 @@ function doAction(a,arg,arg2){
   if(a==='rmtower')return removeTower(c);
   if(a==='upgrade')return upgradeTower(c);
   if(a==='reroll')return rerollStone(c);
-  if(!c||!c.cand||S.phase!=='choose')return;
-  if(a==='keep'){finalize(c)}
-  else if(a==='comb2'||a==='comb4'){c.q=Math.min(5,c.q+(a==='comb4'?2:1));burst(c.x+.5,c.y+.5,'#ffd75a',24,4);toast(`${D.gems[c.t].name} · ${QN[c.q]}`);finalize(c)}
-  else if(a==='rec'){const r=D.recipes[+arg];c.kind='special';c.sp=r.out;delete c.t;delete c.q;noteSpecial(r.out);burst(c.x+.5,c.y+.5,D.specials[r.out].color,40,5);toast('✦ '+D.specials[r.out].name+' erschaffen!');finalize(c)}
-  else if(a==='upg'){const u=D.upgrades[+arg],t=S._tmap.get(+arg2);if(!t)return;t.sp=u.to;t._s=null;noteSpecial(u.to);burst(t.x+.5,t.y+.5,D.specials[u.to].color,40,5);toast('⬆ '+D.specials[u.to].name+'!');sel=t.id;finalize(null)}
+  if(a==='opt')return execOpt(curOpts[+arg]);
+  if(a==='ungoal'){S.goal=null;updatePanel();save();return}
 }
 function noteSpecial(k){S.specials.push(k)}
 function pay(cost){if(S.gold+1e-9<cost){toast('Nicht genug Gold');return false}S.gold=Math.round((S.gold-cost)*100)/100;return true}
@@ -766,11 +790,14 @@ function render(tm){
   for(const b of BURN){const a=.12+.06*Math.sin(tm*4);x.fillStyle=rgba(b.c,a);x.beginPath();x.arc(b.x,b.y,b.r,0,7);x.fill()}
   // Türme
   const pulse=.55+.45*Math.sin(tm*5);
+  const gr=S.goal&&D.recipes.find(r=>r.out===S.goal);const goalSet=gr?new Set(gr.in):null;
   for(const t of S.towers){
     x.drawImage(t.kind==='gem'?gemSprite(t.t,t.q):spSprite(t.sp),t.x,t.y,1,1);
     if(t.up){x.fillStyle='#ffd75a';x.strokeStyle='#4a3208';x.lineWidth=.02;for(let k=0;k<t.up;k++){const cx=t.x+.5+(k-(t.up-1)/2)*.16,cy=t.y+.08;x.beginPath();x.moveTo(cx,cy-.07);x.lineTo(cx+.055,cy);x.lineTo(cx,cy+.07);x.lineTo(cx-.055,cy);x.closePath();x.fill();x.stroke()}}
     if(t.cand){x.strokeStyle=`rgba(255,214,90,${.45+.5*pulse})`;x.lineWidth=.07;x.strokeRect(t.x+.05,t.y+.05,.9,.9);
-      if(S.phase==='choose'&&t._sp){x.fillStyle='#ffd75a';x.beginPath();const cx=t.x+.86,cy=t.y+.14,r=.15+.04*pulse;x.moveTo(cx,cy-r);x.lineTo(cx+r*.7,cy);x.lineTo(cx,cy+r);x.lineTo(cx-r*.7,cy);x.closePath();x.fill()}}
+    }
+    if(isBuild()&&t._sp){x.fillStyle='#ffd75a';x.strokeStyle='#4a3208';x.lineWidth=.02;x.beginPath();const cx=t.x+.86,cy=t.y+.14,r=.15+.04*pulse;x.moveTo(cx,cy-r);x.lineTo(cx+r*.7,cy);x.lineTo(cx,cy+r);x.lineTo(cx-r*.7,cy);x.closePath();x.fill();x.stroke()}
+    if(goalSet&&t.kind==='gem'&&goalSet.has(t.t+t.q)){const cx=t.x+.15,cy=t.y+.15;x.fillStyle='rgba(10,14,28,.85)';x.beginPath();x.arc(cx,cy,.15,0,7);x.fill();x.strokeStyle='#5ff2ff';x.lineWidth=.035;x.beginPath();x.arc(cx,cy,.12,0,7);x.stroke();x.beginPath();x.arc(cx,cy,.06,0,7);x.stroke();x.fillStyle='#5ff2ff';x.beginPath();x.arc(cx,cy,.025,0,7);x.fill()}
   }
   if(selRock>=0&&S.grid[selRock]===1){x.strokeStyle='#fff';x.lineWidth=.07;x.strokeRect(selRock%N+.02,(selRock/N|0)+.02,.96,.96)}
   // Vorschau Setzen
@@ -906,35 +933,42 @@ let afford=null;
 function updatePanel(){
   if(!S){panel.innerHTML='';return}
   let h='';const t=sel?S._tmap.get(sel):null;
+  if(isBuild())for(const x of S.towers)x._sp=hasSpecialOpt(x);else for(const x of S.towers)x._sp=false;
   const B=(act,label,cls,dis)=>`<button class="b ${cls||''}" data-act="${act}" ${dis?'disabled':''}>${label}</button>`;
   if(S.phase==='build'){
     h+=`<div class="ttl">Bauphase · Stein ${S.placed+1} von ${S.stones}</div><div class="hint">${pend>=0?'<b>Nochmal auf das grüne Feld tippen</b> zum Setzen.':'Tippe ein freies Feld an und tippe zum Setzen nochmal darauf.'}</div>`;
     h+=`<div class="btns" style="margin:0 0 6px">${B('startnow',startArm?(S.placed?'Wirklich? Nochmal tippen → zur Auswahl':'Wirklich? Nochmal tippen → Welle startet'):`▶ Welle starten${S.placed?` (${S.placed} von ${S.stones} gesetzt)`:' (ohne Steine)'}`,'hi')}</div>`;
     h+=chanceBar();
+    const ps=possibleSpecials();if(ps.length)h+=`<div class="hint"><span class="spt">✦ Mit deinen Türmen möglich: ${ps.map(esc).join(', ')}</span></div>`;
     const nw=waveInfo(S.wave);h+=`<div class="hint">Nächste Welle ${S.wave}: <b>${nw.label}</b> · ${waveDesc(nw)}${nw.fly?' – fliegt direkt über die Checkpoints!':''}</div>`;
   }else if(S.phase==='choose'){
-    for(const c of cands())c._sp=hasSpecialOpt(c);
     h+=`<div class="ttl">Wähle einen deiner ${cands().length} neuen Steine</div>`;
     if(!t||!t.cand){const sps=possibleSpecials();h+=`<div class="hint">Tippe einen neuen Stein (goldener Rahmen) an. Die übrigen werden zu Felsen.${sps.length?`<br><span class="spt">✦ Möglich: ${sps.map(esc).join(', ')}</span>`:''}</div>`}
   }else{
     h+=`<div class="ttl">Welle ${S.wave}: ${S.wi.label}</div><div class="hint" id="waveLine">${waveLine()}</div>`;
   }
-  if(t){h+=towerCard(t);
+  if(S.goal&&D.specials[S.goal]){const gr=D.recipes.find(r=>r.out===S.goal);if(gr){const stt=goalStatus(gr.in);
+    h+=`<div class="goal">🎯 <b style="color:${D.specials[S.goal].color}">${esc(D.specials[S.goal].name)}</b>${gr.in.map((c,i)=>chipFor(c,stt[i])).join('')}<button class="b alt" style="padding:4px 9px" data-act="ungoal">✕</button></div>`}}
+  curOpts=[];let tb='';
+  if(t){tb+=towerCard(t);
     const bb=[];
-    if(S.phase==='choose'&&t.cand)chooseOptions(t).forEach(o=>bb.push(`<button class="b ${o.sp?'spb':o.hi?'hi':''}" data-act="${o.act}" data-arg="${o.arg??''}" data-arg2="${o.arg2??''}">${esc(o.label)}</button>`));
+    if(isBuild()){curOpts=towerOptions(t);curOpts.forEach((o,i)=>bb.push(`<button class="b ${o.sp?'spb':o.hi?'hi':''}" data-act="opt" data-arg="${i}">${esc(o.label)}</button>`))}
     if(isBuild()&&t.cand&&t.kind==='gem'){const c=rerollCostNow();bb.push(B('reroll',`🎲 Neu würfeln · ${c} ◆`,'alt',S.gold+1e-9<c))}
     if(isBuild()&&!t.cand){const uc=upgradeCost(t);if(uc!=null)bb.push(B('upgrade',`★ Aufwerten → Stufe ${(t.up||0)+1} · ${uc} ◆`,'hi',S.gold+1e-9<uc));else bb.push('<span class="mute">Max. aufgewertet</span>');
       bb.push(B('rmtower',removeArm===t.id?'Wirklich entfernen? Nochmal tippen':`Turm entfernen · ${C.removeTowerCost} ◆`,'danger',S.gold+1e-9<C.removeTowerCost))}
     if(!isBuild()&&!t.cand)bb.push('<span class="mute">Aufwerten & Entfernen in der Bauphase</span>');
-    if(bb.length)h+='<div class="btns">'+bb.join('')+'</div>';}
+    if(bb.length)tb+='<div class="btns">'+bb.join('')+'</div>';}
   else if(selRock>=0&&S.grid[selRock]===1){
-    h+=`<div class="card"><div class="cn"><img src="${rockUrl()}">Fels</div><div class="mute">Blockiert den Weg und formt dein Labyrinth.</div></div>`;
-    h+='<div class="btns">'+(isBuild()?B('rmrock',`Fels entfernen · ${C.removeRockCost} ◆`,'danger',S.gold+1e-9<C.removeRockCost):'<span class="mute">Entfernen nur in der Bauphase</span>')+'</div>';}
+    tb+=`<div class="card"><div class="cn"><img src="${rockUrl()}">Fels</div><div class="mute">Blockiert den Weg und formt dein Labyrinth.</div></div>`;
+    tb+='<div class="btns">'+(isBuild()?B('rmrock',`Fels entfernen · ${C.removeRockCost} ◆`,'danger',S.gold+1e-9<C.removeRockCost):'<span class="mute">Entfernen nur in der Bauphase</span>')+'</div>';}
+  if(tb){const k=h.indexOf('</div>')+6;h=h.slice(0,k)+tb+h.slice(k)}
   const cost=C.levelCosts[S.level-1];afford=cost!=null&&S.gold+1e-9>=cost;
   const ex=S.phase==='build'&&S.extraThis<C.extraStonesPerRound?B('extra',`+1 Stein · ${extraCost()} ◆`,'alt',S.gold+1e-9<extraCost()):'';
   h+=`<div class="btns foot">${cost!=null?`<button class="b alt" data-act="lvl" ${afford?'':'disabled'}>Level ${S.level+1} · ${cost} ◆</button>`:'<span class="mute">Max. Level</span>'}${ex}<button class="b alt" data-act="research">Forschung</button><button class="b alt" data-act="recipes">Rezepte</button></div>`;
   panel.innerHTML=h;
+  const sk=sel+'|'+selRock+'|'+S.phase;if(sk!==lastSelKey){panel.scrollTop=0;lastSelKey=sk}
 }
+let lastSelKey='';
 panel.addEventListener('click',e=>{const b=e.target.closest('button[data-act]');if(!b||b.disabled||!S)return;doAction(b.dataset.act,b.dataset.arg,b.dataset.arg2)});
 let tickT=0,saveT=0;
 function hudTick(dt){
@@ -975,14 +1009,15 @@ function showPause(){
     <button class="b big" data-ov="mainmenu">Hauptmenü (Spiel bleibt gespeichert)</button>
     <button class="b big danger" data-ov="giveup">Aufgeben</button></div>`,showPause);
 }
-function chipFor(code,have){const{t,q}=gemCode(code);const g=D.gems[t];if(!g)return`<span class="chip">${esc(code)}</span>`;return`<span class="chip ${have?'have':''}"><img src="${gemUrl(t,q)}">${esc(g.name)} ${QN[q]}</span>`}
+function chipFor(code,st){const{t,q}=gemCode(code);const g=D.gems[t];if(!g)return`<span class="chip">${esc(code)}</span>`;const cls=st===true?'have':(st||'');return`<span class="chip ${cls}"><img src="${gemUrl(t,q)}">${st==='have'?'✓ ':st==='newc'?'★ ':st==='miss'?'✗ ':''}${esc(g.name)} ${QN[q]}</span>`}
+let recFromPanel=false;
 function showRecipes(fromPanel){
-  const cs=S&&S.running?cands():[];
-  const hasCode=c=>cs.some(x=>x.kind==='gem'&&x.t+x.q===c);
-  let h='<h2>Rezepte</h2><div class="hint">Zutaten müssen in derselben Runde gesetzt werden. Ausbau: eigenen Spezialturm + passenden neuen Stein. Grün = gerade unter deinen neuen Steinen.</div>';
-  for(const r of D.recipes){const sp=D.specials[r.out];if(!sp)continue;
-    h+=`<div class="rc"><img src="${spUrl(r.out)}"><div><b style="color:${sp.color}">${esc(sp.name)}</b><div class="ing">${r.in.map(c=>chipFor(c,hasCode(c))).join('')}</div><div class="mute">${esc(sp.desc||'')}</div>`;
-    let cur=r.out;for(let i=0;i<4;i++){const u=D.upgrades.find(u=>u.from===cur);if(!u||!D.specials[u.to])break;h+=`<div class="upl">⬆ + ${chipFor(u.gem,hasCode(u.gem))} → <b style="color:${D.specials[u.to].color}">${esc(D.specials[u.to].name)}</b> <span class="mute">${esc(D.specials[u.to].desc||'')}</span></div>`;cur=u.to}
+  recFromPanel=!!fromPanel;const live=S&&S.running;
+  const st1=c=>live?goalStatus([c])[0]:'';
+  let h=`<h2>Rezepte</h2><div class="hint">Zutaten dürfen alte Türme und neue Steine sein: in der Bauphase einen passenden Turm antippen. Neue Steine zählen erst in der Auswahl. Die übrigen Zutaten werden zu Felsen.${live?'<br>✓ grün = schon als Turm vorhanden · ★ gold = unter deinen neuen Steinen · 🎯 = Rezept als Ziel merken':''}</div>`;
+  for(const r of D.recipes){const sp=D.specials[r.out];if(!sp)continue;const stt=live?goalStatus(r.in):[];
+    h+=`<div class="rc"><img src="${spUrl(r.out)}"><div style="flex:1"><div style="display:flex;justify-content:space-between;align-items:center;gap:6px"><b style="color:${sp.color}">${esc(sp.name)}</b>${live?`<button class="b ${S.goal===r.out?'hi':'alt'}" style="padding:4px 9px;font-size:12.5px" data-ov="goal" data-k="${r.out}">🎯 ${S.goal===r.out?'Ziel ✓':'Als Ziel'}</button>`:''}</div><div class="ing">${r.in.map((c,i)=>chipFor(c,stt[i])).join('')}</div><div class="mute">${esc(sp.desc||'')}</div>`;
+    let cur=r.out;for(let i=0;i<4;i++){const u=D.upgrades.find(u=>u.from===cur);if(!u||!D.specials[u.to])break;h+=`<div class="upl">⬆ + ${chipFor(u.gem,st1(u.gem))} → <b style="color:${D.specials[u.to].color}">${esc(D.specials[u.to].name)}</b> <span class="mute">${esc(D.specials[u.to].desc||'')}</span></div>`;cur=u.to}
     h+='</div></div>';}
   h+='<h3>Grundsteine</h3>';
   for(const k in D.gems){const g=D.gems[k];h+=`<div class="rc"><img src="${gemUrl(k,2)}"><div><b style="color:${g.color}">${esc(g.name)}</b><div class="mute">${esc(g.desc||'')}</div></div></div>`}
@@ -1003,7 +1038,7 @@ function showHelp(){
   openOv(`<h2>Anleitung</h2><div class="help">
   <p><b>Ziel:</b> Gegner laufen vom Start <b>S</b> über die Checkpoints <b>1–5</b> zum Ziel <b>Z</b>. Jeder, der durchkommt, kostet ein Leben (Boss: ${C.bossLifeCost}).</p>
   <p><b>Bauphase:</b> Pro Runde setzt du 5 zufällige Steine. Feld antippen (grün), nochmal tippen zum Setzen. Den Weg ganz versperren geht nicht. Mit <b>▶ Welle starten</b> kannst du früher loslegen – mit weniger oder ganz ohne neue Steine.</p>
-  <p><b>Auswahl:</b> Danach tippst du einen der neuen Steine an und wählst: <b>Behalten</b>, <b>2er-Kombi</b> (2 gleiche → eine Stufe höher), <b>4er-Kombi</b> (4 gleiche → zwei Stufen höher), ein <b>✦ Rezept</b> oder einen <b>⬆ Ausbau</b>. Alle anderen neuen Steine werden zu Felsen – damit baust du dein Labyrinth.</p>
+  <p><b>Auswahl:</b> Danach tippst du einen der neuen Steine an und wählst: <b>Behalten</b>, <b>2er-Kombi</b> (2 gleiche → eine Stufe höher), <b>4er-Kombi</b> (4 gleiche → zwei Stufen höher), ein <b>✦ Rezept</b> oder einen <b>⬆ Ausbau</b>. Rezepte, Kombis und Ausbauten gehen auch mit <b>Türmen aus früheren Runden</b> – einfach in der Bauphase den Turm antippen. Mit <b>🎯</b> in der Rezeptliste merkst du dir ein Ziel. Alle anderen neuen Steine werden zu Felsen – damit baust du dein Labyrinth.</p>
   <p><b>Qualität:</b> Splitter → Rissig → Normal → Lupenrein → Perfekt → Groß (nur durch Kombinieren). Die Punkte unter dem Stein zeigen die Stufe.</p>
   <p><b>Gold:</b> Gibt es für Kills und als Zinsen nach jeder Welle (${C.interestPct} %, max. ${C.interestMax} ◆). Ausgeben kannst du es in der Bauphase für:</p>
   <p>• <b>Level</b> – bessere Chancen auf hohe Qualität<br>• <b>+1 Stein</b> – ein zusätzlicher Stein in dieser Runde<br>• <b>🎲 Neu würfeln</b> – einen neuen Stein neu auswürfeln<br>• <b>★ Aufwerten</b> – Turm antippen, +${C.upgradeDmgPct} % Schaden je Stufe<br>• <b>Forschung</b> – alle Türme einer Steinsorte stärker<br>• <b>Entfernen</b> – Felsen (${C.removeRockCost} ◆) oder Türme (${C.removeTowerCost} ◆) wegnehmen</p>
@@ -1042,7 +1077,7 @@ const ADMIN_GROUPS=[
     ['interestPct','Zinsen nach jeder Welle (%)'],['interestMax','Max. Zinsen pro Welle']]],
   ['Gold ausgeben',[['removeRockCost','Fels entfernen'],['removeTowerCost','Turm entfernen'],['upgradeDmgPct','Aufwerten: +% Schaden je Stufe'],
     ['researchMax','Forschung: max. Stufen'],['researchDmgPct','Forschung: +% Schaden je Stufe'],['researchBaseCost','Forschung: Kosten Stufe 1'],['researchCostFactor','Forschung: Kostenfaktor je Stufe'],
-    ['rerollCost','Neu würfeln: Kosten'],['rerollIncrease','Neu würfeln: +Kosten je Wurf'],['extraStoneCost','Extra-Stein: Kosten'],['extraStoneIncrease','Extra-Stein: +Kosten je Kauf'],['extraStonesPerRound','Extra-Steine pro Runde']]]];
+    ['rerollCost','Neu würfeln: Kosten'],['rerollIncrease','Neu würfeln: +Kosten je Wurf'],['extraStoneCost','Extra-Stein: Kosten'],['extraStoneIncrease','Extra-Stein: +Kosten je Kauf'],['extraStonesPerRound','Extra-Steine pro Runde'],['oldComboCost','Rezept/Kombi mit alten Türmen']]]];
 const ADMIN_FIELDS=ADMIN_GROUPS.flatMap(g=>g[1]);
 function showAdmin(){
   openOv(`<h2>Verwaltung</h2><div class="hint">Gegner-Werte gelten ab der nächsten Welle, Leben/Startgold/Schwierigkeit ab dem nächsten Spiel.</div><div class="form">
@@ -1089,6 +1124,7 @@ ov.addEventListener('click',e=>{
     case'recipes':showRecipes(false);break;
     case'help':showHelp();break;
     case'res':buyResearch(b.dataset.k);break;
+    case'goal':if(S){S.goal=S.goal===b.dataset.k?null:b.dataset.k;save();updatePanel();const sy=ov.querySelector('.box').scrollTop;showRecipes(recFromPanel);ov.querySelector('.box').scrollTop=sy}break;
     case'research':showResearch(false);break;
     case'scores':showScores();break;
     case'stats':showStats();break;
