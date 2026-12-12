@@ -32,7 +32,7 @@ html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font:15px/
 #zoom button{width:40px;height:40px;border-radius:11px;border:1px solid var(--line);background:rgba(22,28,48,.85);color:var(--text);font-size:19px;font-weight:800}
 #toast{position:absolute;left:50%;top:10px;transform:translateX(-50%);background:rgba(10,14,28,.94);border:1px solid var(--gold);color:var(--text);padding:7px 14px;border-radius:20px;font-size:14px;pointer-events:none;opacity:0;transition:opacity .25s;max-width:86%;text-align:center}
 #toast.show{opacity:1}
-#panel{background:linear-gradient(#171f38,#10162a);border-top:1px solid var(--line);padding:8px 10px 10px;max-height:44vh;min-height:118px;overflow:auto}
+#panel{background:linear-gradient(#171f38,#10162a);border-top:1px solid var(--line);padding:8px 10px 10px;height:var(--ph,30vh);flex:none;overflow:auto;-webkit-overflow-scrolling:touch}
 .ttl{font-weight:800;font-size:15.5px;color:var(--gold);margin-bottom:2px}
 .hint{color:var(--mute);font-size:13.5px;margin-bottom:6px}
 .hint .spt{color:var(--sp);font-weight:700}
@@ -152,6 +152,7 @@ const DEFAULTS = {
   extraStonesPerRound: 1,  // max. Extra-Steine pro Runde
   interestPct: 5,          // Zinsen nach jeder Welle in %
   interestMax: 50,         // max. Zinsen pro Welle
+  panelHeight: 30,         // Höhe des unteren Panels in % der Bildschirmhöhe
   bossHpMult: 12,          // Boss-LP = normale LP x Faktor
   finalBossHpMult: 25,     // Endboss-LP = normale LP x Faktor
   bossLifeCost: 10,        // Leben-Verlust, wenn ein Boss durchkommt
@@ -256,6 +257,8 @@ function loadConfig(){
   D=(od&&od.gems&&od.specials&&od.recipes&&od.upgrades)?od:clone(DEFAULT_DATA);
 }
 loadConfig();
+function applyLayout(){document.documentElement.style.setProperty('--ph',Math.max(15,Math.min(60,C.panelHeight||30))+'vh')}
+applyLayout();
 
 const QN=['Splitter','Rissig','Normal','Lupenrein','Perfekt','Groß'];
 const QC=['#9aa3b5','#5fd38a','#5aa8ff','#c27bff','#ffad3b','#ffd75a'];
@@ -267,7 +270,7 @@ for(const [wx,wy] of WP)for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){const
 
 let S=null, PATH=[], FLY=[], BURN=[], ARA=[];
 let PROJ=[], PARTS=[], FTXT=[];
-let sel=0, pend=-1, paused=false, ovOpen=false, flashT=0, selRock=-1, removeArm=0;
+let sel=0, pend=-1, paused=false, ovOpen=false, flashT=0, selRock=-1, removeArm=0, startArm=false;
 let speed=LS.get('gemtd.speed',1)||1;
 let lastDiff=LS.get('gemtd.lastDiff',2);
 
@@ -550,6 +553,7 @@ function doAction(a,arg,arg2){
   if(a==='recipes')return showRecipes(true);
   if(a==='research')return showResearch(true);
   if(a==='extra')return buyExtra();
+  if(a==='startnow')return startEarly();
   if(a==='rmrock')return removeRock();
   if(a==='rmtower')return removeTower(c);
   if(a==='upgrade')return upgradeTower(c);
@@ -594,6 +598,15 @@ function rerollStone(t){
 function buyResearch(k){
   if(!isBuild())return;const l=S.research[k]||0;if(l>=C.researchMax)return;if(!pay(researchCost(k)))return;
   S.research[k]=l+1;toast(`${D.gems[k].name}-Forschung Stufe ${l+1}`);afterBuy();showResearch(researchFromPanel);
+}
+function startEarly(){
+  if(S.phase!=='build')return;
+  if(!startArm){startArm=true;updatePanel();return}
+  startArm=false;pend=-1;const cs=cands();
+  if(!cs.length){S.placed=0;startWave();return}
+  S.phase='choose';sel=cs[cs.length-1].id;
+  const sps=possibleSpecials();toast(sps.length?'✦ Rezept möglich: '+sps.join(', '):'Wähle einen Stein zum Behalten');
+  updatePanel();save();
 }
 function afterBuy(){hudCache='';updateHud();updatePanel();save()}
 function buyLevel(){
@@ -826,7 +839,7 @@ function onTap(sx,sy){
   if(paused){togglePause();return}
   const gx=Math.floor(cam.x+(sx-W/2)/cam.z),gy=Math.floor(cam.y+(sy-H/2)/cam.z);
   if(gx<0||gy<0||gx>=N||gy>=N){sel=0;pend=-1;selRock=-1;removeArm=0;updatePanel();return}
-  const i=gy*N+gx;const tw=S.towers.find(t=>t.x===gx&&t.y===gy);removeArm=0;
+  const i=gy*N+gx;const tw=S.towers.find(t=>t.x===gx&&t.y===gy);removeArm=0;startArm=false;
   if(tw){sel=tw.id;pend=-1;selRock=-1;updatePanel();return}
   if(S.grid[i]===1){selRock=i;sel=0;pend=-1;updatePanel();return}
   selRock=-1;
@@ -893,8 +906,10 @@ let afford=null;
 function updatePanel(){
   if(!S){panel.innerHTML='';return}
   let h='';const t=sel?S._tmap.get(sel):null;
+  const B=(act,label,cls,dis)=>`<button class="b ${cls||''}" data-act="${act}" ${dis?'disabled':''}>${label}</button>`;
   if(S.phase==='build'){
     h+=`<div class="ttl">Bauphase · Stein ${S.placed+1} von ${S.stones}</div><div class="hint">${pend>=0?'<b>Nochmal auf das grüne Feld tippen</b> zum Setzen.':'Tippe ein freies Feld an und tippe zum Setzen nochmal darauf.'}</div>`;
+    h+=`<div class="btns" style="margin:0 0 6px">${B('startnow',startArm?(S.placed?'Wirklich? Nochmal tippen → zur Auswahl':'Wirklich? Nochmal tippen → Welle startet'):`▶ Welle starten${S.placed?` (${S.placed} von ${S.stones} gesetzt)`:' (ohne Steine)'}`,'hi')}</div>`;
     h+=chanceBar();
     const nw=waveInfo(S.wave);h+=`<div class="hint">Nächste Welle ${S.wave}: <b>${nw.label}</b> · ${waveDesc(nw)}${nw.fly?' – fliegt direkt über die Checkpoints!':''}</div>`;
   }else if(S.phase==='choose'){
@@ -904,7 +919,6 @@ function updatePanel(){
   }else{
     h+=`<div class="ttl">Welle ${S.wave}: ${S.wi.label}</div><div class="hint" id="waveLine">${waveLine()}</div>`;
   }
-  const B=(act,label,cls,dis)=>`<button class="b ${cls||''}" data-act="${act}" ${dis?'disabled':''}>${label}</button>`;
   if(t){h+=towerCard(t);
     const bb=[];
     if(S.phase==='choose'&&t.cand)chooseOptions(t).forEach(o=>bb.push(`<button class="b ${o.sp?'spb':o.hi?'hi':''}" data-act="${o.act}" data-arg="${o.arg??''}" data-arg2="${o.arg2??''}">${esc(o.label)}</button>`));
@@ -988,7 +1002,7 @@ function showResearch(fromPanel){
 function showHelp(){
   openOv(`<h2>Anleitung</h2><div class="help">
   <p><b>Ziel:</b> Gegner laufen vom Start <b>S</b> über die Checkpoints <b>1–5</b> zum Ziel <b>Z</b>. Jeder, der durchkommt, kostet ein Leben (Boss: ${C.bossLifeCost}).</p>
-  <p><b>Bauphase:</b> Pro Runde setzt du 5 zufällige Steine. Feld antippen (grün), nochmal tippen zum Setzen. Den Weg ganz versperren geht nicht.</p>
+  <p><b>Bauphase:</b> Pro Runde setzt du 5 zufällige Steine. Feld antippen (grün), nochmal tippen zum Setzen. Den Weg ganz versperren geht nicht. Mit <b>▶ Welle starten</b> kannst du früher loslegen – mit weniger oder ganz ohne neue Steine.</p>
   <p><b>Auswahl:</b> Danach tippst du einen der neuen Steine an und wählst: <b>Behalten</b>, <b>2er-Kombi</b> (2 gleiche → eine Stufe höher), <b>4er-Kombi</b> (4 gleiche → zwei Stufen höher), ein <b>✦ Rezept</b> oder einen <b>⬆ Ausbau</b>. Alle anderen neuen Steine werden zu Felsen – damit baust du dein Labyrinth.</p>
   <p><b>Qualität:</b> Splitter → Rissig → Normal → Lupenrein → Perfekt → Groß (nur durch Kombinieren). Die Punkte unter dem Stein zeigen die Stufe.</p>
   <p><b>Gold:</b> Gibt es für Kills und als Zinsen nach jeder Welle (${C.interestPct} %, max. ${C.interestMax} ◆). Ausgeben kannst du es in der Bauphase für:</p>
@@ -1023,6 +1037,7 @@ const ADMIN_GROUPS=[
   ['Spiel & Gegner',[['startGold','Startgold'],['lives','Leben'],['waves','Anzahl Wellen'],['creepsPerWave','Gegner pro Welle'],['spawnInterval','Abstand Gegner (s)'],['fastSpawnInterval','Abstand schnelle Gegner (s)'],
     ['hpBase','Gegner-LP in Welle 1'],['hpGrowth','LP-Faktor pro Welle'],['hpLinear','LP-Zusatz pro Welle (linear)'],['armorPerWaves','+1 Rüstung alle … Wellen'],
     ['bossHpMult','Boss-LP (× normale LP)'],['finalBossHpMult','Endboss-LP (× normale LP)'],['bossLifeCost','Leben-Verlust durch Boss']]],
+  ['Anzeige',[['panelHeight','Panel-Höhe (% des Bildschirms, 15–60)']]],
   ['Gold',[['killGoldBase','Gold pro Kill'],['killGoldPer5Waves','+Gold pro Kill je 5 Wellen'],['bossGoldMult','Boss-Gold (× Gold pro Kill)'],['finalBossGoldMult','Endboss-Gold (× Gold pro Kill)'],
     ['interestPct','Zinsen nach jeder Welle (%)'],['interestMax','Max. Zinsen pro Welle']]],
   ['Gold ausgeben',[['removeRockCost','Fels entfernen'],['removeTowerCost','Turm entfernen'],['upgradeDmgPct','Aufwerten: +% Schaden je Stufe'],
@@ -1060,6 +1075,7 @@ function adminSave(){
   LS.set('gemtd.settings',diffC);
   if(JSON.stringify(D)===JSON.stringify(DEFAULT_DATA))LS.del('gemtd.data');else LS.set('gemtd.data',D);
   SPR={};URLC={};
+  applyLayout();
   if(S){rebuildAll();updatePanel();hudCache=''}
   toast('Gespeichert');showAdmin();
 }
@@ -1083,7 +1099,7 @@ ov.addEventListener('click',e=>{
     case'tomain':S=null;staticCv=null;showMain();break;
     case'giveup':confirmTap(b,()=>gameEnd(false));break;
     case'asave':adminSave();break;
-    case'adef':confirmTap(b,()=>{LS.del('gemtd.settings');LS.del('gemtd.data');loadConfig();SPR={};URLC={};if(S){rebuildAll();updatePanel();hudCache=''}toast('Standardwerte wiederhergestellt');showAdmin()});break;
+    case'adef':confirmTap(b,()=>{LS.del('gemtd.settings');LS.del('gemtd.data');loadConfig();applyLayout();SPR={};URLC={};if(S){rebuildAll();updatePanel();hudCache=''}toast('Standardwerte wiederhergestellt');showAdmin()});break;
     case'delsave':confirmTap(b,()=>{LS.del('gemtd.save');if(S&&S.running){S=null;staticCv=null}toast('Spielstand gelöscht');showMain()});break;
     case'delscores':confirmTap(b,()=>{LS.del('gemtd.scores');LS.del('gemtd.stats');toast('Highscores & Statistik gelöscht');b.textContent='Gelöscht'});break;
   }
