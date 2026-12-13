@@ -18,7 +18,7 @@
 button{touch-action:manipulation}
 html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font:15px/1.35 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow:hidden;user-select:none;-webkit-user-select:none}
 #app{position:fixed;inset:0;display:flex;flex-direction:column;padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bottom)}
-#hud{display:flex;align-items:center;gap:5px;padding:6px 7px;background:linear-gradient(#1c2443,#131930);border-bottom:1px solid var(--line)}
+#hud{display:flex;align-items:center;gap:5px;padding:10px 7px 6px;background:linear-gradient(#1c2443,#131930);border-bottom:1px solid var(--line)}
 .stat{display:flex;align-items:center;gap:4px;padding:5px 7px;border-radius:8px;background:#0b1022;font-weight:700;font-size:13.5px;white-space:nowrap;border:1px solid #1d2647}
 .stat i{font-style:normal}
 .stat.flash{animation:fl .5s}
@@ -56,7 +56,7 @@ html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font:15px/
 .foot{border-top:1px solid #1e2748;padding-top:7px}
 .cb{display:flex;height:20px;border-radius:7px;overflow:hidden;font-size:11px;font-weight:800;color:#10131c;margin:4px 0 6px}
 .cb span{display:flex;align-items:center;justify-content:center;white-space:nowrap;overflow:hidden}
-#ov{position:fixed;inset:0;background:rgba(5,8,16,.82);display:flex;align-items:center;justify-content:center;padding:14px;z-index:10;backdrop-filter:blur(3px)}
+#ov{position:fixed;inset:0;background:rgba(5,8,16,.82);display:flex;align-items:center;justify-content:center;padding:max(14px,calc(env(safe-area-inset-top) + 10px)) max(14px,env(safe-area-inset-right)) max(14px,calc(env(safe-area-inset-bottom) + 10px)) max(14px,env(safe-area-inset-left));z-index:10;backdrop-filter:blur(3px)}
 #ov.hidden{display:none}
 .box{background:linear-gradient(#1a2240,#11172c);border:1px solid var(--line);border-radius:16px;padding:16px;width:100%;max-width:520px;max-height:100%;overflow:auto;box-shadow:0 10px 40px rgba(0,0,0,.5)}
 .box h2{margin:0 0 8px;color:var(--gold);font-size:21px}
@@ -84,6 +84,10 @@ html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font:15px/
 .eye{padding:9px 11px}
 .tg{font-style:normal;font-size:11px;color:var(--mute);margin-left:2px}
 .lnk{background:none;border:1px solid var(--sp);color:#ffe39a;border-radius:8px;padding:3px 8px;margin:2px 2px 0 0;font:700 13px inherit;font-family:inherit}
+.qbar{display:flex;flex-wrap:wrap;align-items:center;gap:3px;margin:0 0 8px}
+.qbar span{display:inline-flex;align-items:center;gap:2px;border:1px solid;border-radius:8px;padding:1px 6px 1px 1px;font-size:12.5px;background:#0b1022}
+.qbar img{width:24px;height:24px}
+.qbar i{font-style:normal;color:var(--mute);font-size:12px}
 .goal{display:flex;flex-wrap:wrap;align-items:center;gap:4px;margin:0 0 6px;font-size:13.5px}
 .upl{font-size:12.5px;color:#c9cfe2;margin-top:3px}
 table{width:100%;border-collapse:collapse;font-size:13.5px}
@@ -162,7 +166,14 @@ const DEFAULTS = {
   extraStonesPerRound: 1,  // max. Extra-Steine pro Runde
   interestPct: 5,          // Zinsen nach jeder Welle in %
   interestMax: 50,         // max. Zinsen pro Welle
-  oldComboCost: 0,         // Kosten für Rezept/Kombi mit Türmen aus früheren Runden
+  oldComboCost: 0,
+  downgradeCost: 20,       // Stein 1 Qualitätsstufe herabstufen
+  flySpeedPct: 70,         // Tempo der Flieger in % (100 = alt)
+  flyBow: 0.25,            // Bogenstärke der Flugroute (0 = gerade)
+  flyLoopRadius: 2,        // Kreis um jeden Checkpoint (Felder, 0 = aus)
+  airResearchPct: 15,      // Luftabwehr-Forschung: +% Schaden gegen Flieger je Stufe
+  airResearchMax: 10,      // Luftabwehr: max. Stufen
+  amethystAirMult: 2,      // Amethyst-Schaden gegen Flieger (Faktor)         // Kosten für Rezept/Kombi mit Türmen aus früheren Runden
   panelHeight: 30,         // Höhe des unteren Panels in % der Bildschirmhöhe
   bossHpMult: 12,          // Boss-LP = normale LP x Faktor
   finalBossHpMult: 25,     // Endboss-LP = normale LP x Faktor
@@ -432,8 +443,23 @@ function reach(grid,a,b){
 function computePath(){
   PATH=[];
   for(let k=0;k<WP.length-1;k++){const p=findPath(S.grid,WP[k],WP[k+1]);if(!p)continue;p.forEach((i,j)=>{if(k>0&&j===0)return;PATH.push([i%N+.5,(i/N|0)+.5])})}
-  FLY=WP.map(p=>[p[0]+.5,p[1]+.5]);
+  FLY=buildFlyPath();
   S._pathLen=0;for(let i=1;i<PATH.length;i++)S._pathLen+=Math.hypot(PATH[i][0]-PATH[i-1][0],PATH[i][1]-PATH[i-1][1]);
+}
+function buildFlyPath(){
+  const P=WP.map(p=>[p[0]+.5,p[1]+.5]),out=[P[0]],cl=v=>Math.max(.4,Math.min(N-.4,v)),M=N/2;
+  for(let k=0;k<P.length-1;k++){
+    const[a,b]=[P[k],P[k+1]],dx=b[0]-a[0],dy=b[1]-a[1],L=Math.hypot(dx,dy)||1;
+    let px=-dy/L,py=dx/L;const mx=(a[0]+b[0])/2,my=(a[1]+b[1])/2;
+    if((M-mx)*px+(M-my)*py<0){px=-px;py=-py}
+    const cx=mx+px*L*(C.flyBow||0),cy=my+py*L*(C.flyBow||0),n=Math.max(4,Math.round(L/1.2));
+    for(let i=1;i<=n;i++){const t=i/n,u=1-t;out.push([cl(u*u*a[0]+2*u*t*cx+t*t*b[0]),cl(u*u*a[1]+2*u*t*cy+t*t*b[1])])}
+    const r=C.flyLoopRadius||0;
+    if(r>0&&k<P.length-2){const c=b,pr=out[out.length-2],a0=Math.atan2(pr[1]-c[1],pr[0]-c[0]),m=Math.max(12,Math.round(r*8));
+      for(let i=0;i<=m;i++){const an=a0+i/m*Math.PI*2;out.push([cl(c[0]+Math.cos(an)*r),cl(c[1]+Math.sin(an)*r)])}
+      out.push([c[0],c[1]])}
+  }
+  return out;
 }
 function canPlace(x,y){
   if(x<0||y<0||x>=N||y>=N)return'Außerhalb der Karte';const i=y*N+x;
@@ -461,6 +487,7 @@ function stats(t){
 const st=t=>t._s||(t._s=stats(t));
 function researchLvl(t){return t.kind==='gem'?(S.research[t.t]||0):0}
 function dmgMult(t){return(1+(t._dmgB||0)/100)*(1+(t.up||0)*C.upgradeDmgPct/100)*(1+researchLvl(t)*C.researchDmgPct/100)}
+function airMult(t){let m=1+(S.research.air||0)*C.airResearchPct/100;if(t&&t.kind==='gem'&&t.t==='am')m*=C.amethystAirMult;return m}
 function towerDmg(t){return st(t).dmg*dmgMult(t)}
 function recomputeBuffs(){
   BURN=[];ARA=[];
@@ -486,7 +513,7 @@ function waveInfo(w){
   const m=w%10;
   if(w>=C.waves){Object.assign(r,{kind:'boss',label:'Endboss',boss:true,count:1,spd:1.4});hp*=C.finalBossHpMult;armor+=8;gold*=C.finalBossGoldMult}
   else if(m===0){Object.assign(r,{kind:'boss',label:'Boss',boss:true,count:1,spd:1.5});hp*=C.bossHpMult;armor+=5;gold*=C.bossGoldMult}
-  else if(m===4||m===8){Object.assign(r,{kind:'fly',label:'Fliegend',fly:true,spd:2.0});hp*=.85}
+  else if(m===4||m===8){Object.assign(r,{kind:'fly',label:'Fliegend',fly:true,spd:2.0*(C.flySpeedPct??100)/100});hp*=.85}
   else if(m===6){Object.assign(r,{kind:'fast',label:'Schnell',spd:3.2,interval:C.fastSpawnInterval});hp*=.75}
   else if(m===2&&w>2){Object.assign(r,{kind:'armored',label:'Gepanzert',spd:1.9});armor+=3+Math.floor(w/10)*2}
   r.hp=Math.max(1,Math.round(hp));r.armor=armor;r.gold=gold;return r;
@@ -596,6 +623,7 @@ function doAction(a,arg,arg2){
   if(a==='rmrock')return removeRock();
   if(a==='rmtower')return removeTower(c);
   if(a==='upgrade')return upgradeTower(c);
+  if(a==='down'){if(!isBuild()||!c||c.kind!=='gem'||c.q<=0)return;if(!pay(C.downgradeCost))return;c.q--;c._s=null;recomputeBuffs();burst(c.x+.5,c.y+.5,D.gems[c.t].color,12,2);toast(`Herabgestuft: ${D.gems[c.t].name} · ${QN[c.q]}`);afterBuy();return}
   if(a==='reroll')return rerollStone(c);
   if(a==='opt')return execOpt(curOpts[+arg]);
   if(a==='prev'){previewIdx=+arg;updatePanel();return}
@@ -608,6 +636,7 @@ function pay(cost){if(S.gold+1e-9<cost){toast('Nicht genug Gold');return false}S
 function extraCost(){return C.extraStoneCost+S.extraBought*C.extraStoneIncrease}
 function rerollCostNow(){return C.rerollCost+S.rerolls*C.rerollIncrease}
 function upgradeCost(t){return C.upgradeCosts[t.up||0]}
+function researchMaxOf(k){return k==='air'?C.airResearchMax:C.researchMax}
 function researchCost(k){const l=S.research[k]||0;return Math.round(C.researchBaseCost*Math.pow(C.researchCostFactor,l))}
 function buyExtra(){
   if(S.phase!=='build'||S.extraThis>=C.extraStonesPerRound)return;if(!pay(extraCost()))return;
@@ -635,8 +664,8 @@ function rerollStone(t){
   burst(t.x+.5,t.y+.5,D.gems[t.t].color,16,3);recomputeBuffs();toast(`Neu: ${D.gems[t.t].name} · ${QN[t.q]}`);afterBuy();
 }
 function buyResearch(k){
-  if(!isBuild())return;const l=S.research[k]||0;if(l>=C.researchMax)return;if(!pay(researchCost(k)))return;
-  S.research[k]=l+1;toast(`${D.gems[k].name}-Forschung Stufe ${l+1}`);afterBuy();showResearch(researchFromPanel);
+  if(!isBuild())return;const l=S.research[k]||0;if(l>=researchMaxOf(k))return;if(!pay(researchCost(k)))return;
+  S.research[k]=l+1;toast(`${k==='air'?'Luftabwehr':D.gems[k].name+'-Forschung'} Stufe ${l+1}`);afterBuy();showResearch(researchFromPanel);
 }
 function startEarly(){
   if(S.phase!=='build')return;
@@ -704,7 +733,7 @@ function step(dt){
   const E=S.enemies;
   for(const e of E)e._aa=0;
   for(const a of ARA){const r2=a.r*a.r;for(const e of E){const dx=e.x-a.x,dy=e.y-a.y;if(dx*dx+dy*dy<=r2&&a.val>e._aa)e._aa=a.val}}
-  for(const b of BURN){const r2=b.r*b.r;for(const e of E){if(e.dead)continue;const dx=e.x-b.x,dy=e.y-b.y;if(dx*dx+dy*dy<=r2){dealDmg(e,b.dps*dt,b.t);if(b.slow)applySlow(e,b.slow,.3)}}}
+  for(const b of BURN){const r2=b.r*b.r;for(const e of E){if(e.dead)continue;const dx=e.x-b.x,dy=e.y-b.y;if(dx*dx+dy*dy<=r2){dealDmg(e,b.dps*dt*(e.fly?airMult(b.t):1),b.t);if(b.slow)applySlow(e,b.slow,.3)}}}
   for(const e of E){
     if(e.dead)continue;
     if(e.pT>0){e.pT-=dt;dealDmg(e,e.pD*dt,S._tmap.get(e.pSrc));if(e.pT<=0){e.pD=0;e.pS=0}}
@@ -739,7 +768,7 @@ function findTargets(t,s){
   return arr.length>s.multi?arr.slice(0,s.multi):arr;
 }
 function hit(p){
-  const e=p.e,s=p.s,t=p.t;let dmg=p.dmg;
+  const e=p.e,s=p.s,t=p.t;let dmg=p.dmg*(e.fly?airMult(t):1);
   if(s.crit&&Math.random()<s.crit.chance){dmg*=s.crit.mult;if(FTXT.length<30)ftext(e.x,e.y-.5,'Krit! '+fmt(dmg),'#ff9d5c')}
   if(s.armorBreak){e.ab=Math.max(e.ab,s.armorBreak.val);e.abT=s.armorBreak.dur}
   if(s.slow)applySlow(e,s.slow.pct,s.slow.dur);
@@ -945,6 +974,8 @@ function towerCard(t){
   if(s.armorAura)fx.push(`Aura −${s.armorAura.val} Rüstung (Radius ${s.armorAura.r})`);
   if(s.armorBreak)fx.push(`Treffer −${s.armorBreak.val} Rüstung (${s.armorBreak.dur} s)`);
   if(s.stun)fx.push(`${Math.round(s.stun.chance*100)} % Betäubung (${s.stun.dur} s)`);
+  if(s.air&&t.kind==='gem'&&t.t==='am'&&C.amethystAirMult!==1)fx.push(`×${fmtG(C.amethystAirMult)} gegen Luft`);
+  if(s.air&&S.research.air)fx.push(`Luftabwehr +${S.research.air*C.airResearchPct} % gegen Luft`);
   if(s.goldChance)fx.push(`${Math.round(s.goldChance*100)} % Bonus-Gold`);
   const extra=[];if(t.up)extra.push(`Aufwertung ${t.up}/${C.upgradeCosts.length}`);if(researchLvl(t))extra.push(`Forschung ${researchLvl(t)}`);
   return`<div class="card"><div class="cn"><img src="${towerUrl(t)}">${esc(s.name)}${t.cand?' <span class="tag">NEU</span>':''}${extra.length?` <span class="mute" style="margin:0">${extra.join(' · ')}</span>`:''}</div>
@@ -984,8 +1015,10 @@ function updatePanel(){
           return`<span class="chip ${tag==='alt'?'have':tag==='neu'?'newc':''}"><img src="${towerUrl(u)}">${esc(nm)} <i class="tg">${tag}</i></span>`}).join('');
         ob.push(`<div class="optb ${i===previewIdx?'on':''}"><div class="optr">${btn}<button class="b alt eye ${i===previewIdx?'hi':''}" data-act="prev" data-arg="${i}">👁</button></div><div class="ing">${chips}</div></div>`)});
       if(ob.length)tb+=ob.join('');}
-    if(isBuild()&&t.cand&&t.kind==='gem'){const c=rerollCostNow();bb.push(B('reroll',`🎲 Neu würfeln · ${c} ◆`,'alt',S.gold+1e-9<c))}
+    if(isBuild()&&t.cand&&t.kind==='gem'){const c=rerollCostNow();bb.push(B('reroll',`🎲 Neu würfeln · ${c} ◆`,'alt',S.gold+1e-9<c));
+      if(t.q>0)bb.push(B('down',`▼ Herabstufen → ${QN[t.q-1]} · ${C.downgradeCost} ◆`,'alt',S.gold+1e-9<C.downgradeCost))}
     if(isBuild()&&!t.cand){const uc=upgradeCost(t);if(uc!=null)bb.push(B('upgrade',`★ Aufwerten → Stufe ${(t.up||0)+1} · ${uc} ◆`,'hi',S.gold+1e-9<uc));else bb.push('<span class="mute">Max. aufgewertet</span>');
+      if(t.kind==='gem'&&t.q>0)bb.push(B('down',`▼ Herabstufen → ${QN[t.q-1]} · ${C.downgradeCost} ◆`,'alt',S.gold+1e-9<C.downgradeCost));
       bb.push(B('rmtower',removeArm===t.id?'Wirklich entfernen? Nochmal tippen':`Turm entfernen · ${C.removeTowerCost} ◆`,'danger',S.gold+1e-9<C.removeTowerCost))}
     if(!isBuild()&&!t.cand)bb.push('<span class="mute">Aufwerten & Entfernen in der Bauphase</span>');
     if(bb.length)tb+='<div class="btns">'+bb.join('')+'</div>';}
@@ -1046,7 +1079,7 @@ let recFromPanel=false;
 function showRecipes(fromPanel){
   recFromPanel=!!fromPanel;const live=S&&S.running;
   const st1=c=>live?goalStatus([c])[0]:'';
-  let h=`<h2>Rezepte</h2><div class="hint">Zutaten dürfen alte Türme und neue Steine sein: in der Bauphase einen passenden Turm antippen. Neue Steine zählen erst in der Auswahl. Die übrigen Zutaten werden zu Felsen.${live?'<br>✓ grün = schon als Turm vorhanden · ★ gold = unter deinen neuen Steinen · 🎯 = Rezept als Ziel merken':''}</div>`;
+  let h=`<h2>Rezepte</h2><div class="qbar">${QN.map((n,q)=>`<span style="border-color:${QC[q]}"><img src="${gemUrl('ru',q)}"><b style="color:${QC[q]}">${n}</b></span>`).join('<i>→</i>')}</div><div class="hint">Zutaten dürfen alte Türme und neue Steine sein: in der Bauphase einen passenden Turm antippen. Neue Steine zählen erst in der Auswahl. Die übrigen Zutaten werden zu Felsen.${live?'<br>✓ grün = schon als Turm vorhanden · ★ gold = unter deinen neuen Steinen · 🎯 = Rezept als Ziel merken':''}</div>`;
   for(const r of D.recipes){const sp=D.specials[r.out];if(!sp)continue;const stt=live?goalStatus(r.in):[];
     h+=`<div class="rc"><img src="${spUrl(r.out)}"><div style="flex:1"><div style="display:flex;justify-content:space-between;align-items:center;gap:6px"><b style="color:${sp.color}">${esc(sp.name)}</b>${live?`<button class="b ${S.goal===r.out?'hi':'alt'}" style="padding:4px 9px;font-size:12.5px" data-ov="goal" data-k="${r.out}">🎯 ${S.goal===r.out?'Ziel ✓':'Als Ziel'}</button>`:''}</div><div class="ing">${r.in.map((c,i)=>chipFor(c,stt[i])).join('')}</div><div class="mute">${esc(sp.desc||'')}</div>`;
     let cur=r.out;for(let i=0;i<4;i++){const u=D.upgrades.find(u=>u.from===cur);if(!u||!D.specials[u.to])break;h+=`<div class="upl">⬆ + ${chipFor(u.gem,st1(u.gem))} → <b style="color:${D.specials[u.to].color}">${esc(D.specials[u.to].name)}</b> <span class="mute">${esc(D.specials[u.to].desc||'')}</span></div>`;cur=u.to}
@@ -1060,6 +1093,9 @@ let researchFromPanel=false;
 function showResearch(fromPanel){
   researchFromPanel=!!fromPanel;const can=isBuild();
   let h=`<h2>Forschung</h2><div class="hint">Jede Stufe gibt allen Türmen der Sorte +${C.researchDmgPct} % Schaden (Spezialtürme ausgenommen).${can?'':' <b>Kaufen nur in der Bauphase.</b>'}${S?` Gold: <b>${fmt(Math.floor(S.gold+1e-9))} ◆</b>`:''}</div>`;
+  {const k='air',l=S?(S.research.air||0):0,c=S?researchCost(k):0,max=l>=C.airResearchMax;
+    h+=`<div class="rc" style="align-items:center"><div style="width:46px;height:46px;display:flex;align-items:center;justify-content:center;font-size:30px">🪽</div><div style="flex:1"><b style="color:#c99bff">Luftabwehr</b><div class="mute">Stufe ${l}/${C.airResearchMax} · +${l*C.airResearchPct} % Schaden gegen Flieger (alle Türme)</div></div>
+      ${max?'<span class="mute">Max.</span>':`<button class="b ${can?'hi':''}" data-ov="res" data-k="air" ${!can||!S||S.gold+1e-9<c?'disabled':''}>${c} ◆</button>`}</div>`}
   for(const k in D.gems){const g=D.gems[k],l=S?(S.research[k]||0):0,c=S?researchCost(k):0,max=l>=C.researchMax;
     h+=`<div class="rc" style="align-items:center"><img src="${gemUrl(k,2)}"><div style="flex:1"><b style="color:${g.color}">${esc(g.name)}</b><div class="mute">Stufe ${l}/${C.researchMax} · +${l*C.researchDmgPct} % Schaden</div></div>
       ${max?'<span class="mute">Max.</span>':`<button class="b ${can?'hi':''}" data-ov="res" data-k="${k}" ${!can||!S||S.gold+1e-9<c?'disabled':''}>${c} ◆</button>`}</div>`}
@@ -1069,7 +1105,7 @@ function showResearch(fromPanel){
 function showHelp(){
   openOv(`<h2>Anleitung</h2><div class="help">
   <p><b>Ziel:</b> Gegner laufen vom Start <b>S</b> über die Checkpoints <b>1–5</b> zum Ziel <b>Z</b>. Jeder, der durchkommt, kostet ein Leben (Boss: ${C.bossLifeCost}).</p>
-  <p><b>Bauphase:</b> Pro Runde setzt du 5 zufällige Steine. Feld antippen (grün), nochmal tippen zum Setzen. Den Weg ganz versperren geht nicht. Mit <b>▶ Welle starten</b> kannst du früher loslegen – mit weniger oder ganz ohne neue Steine.</p>
+  <p><b>Bauphase:</b> Pro Runde setzt du 5 zufällige Steine. Feld antippen (grün), nochmal tippen zum Setzen. Den Weg ganz versperren geht nicht. Flieger folgen der lila Linie: im Bogen und mit einer Runde um jeden Checkpoint. Mit <b>▶ Welle starten</b> kannst du früher loslegen – mit weniger oder ganz ohne neue Steine.</p>
   <p><b>Auswahl:</b> Danach tippst du einen der neuen Steine an und wählst: <b>Behalten</b>, <b>2er-Kombi</b> (2 gleiche → eine Stufe höher), <b>4er-Kombi</b> (4 gleiche → zwei Stufen höher), ein <b>✦ Rezept</b> oder einen <b>⬆ Ausbau</b>. Rezepte, Kombis und Ausbauten gehen auch mit <b>Türmen aus früheren Runden</b> – einfach in der Bauphase den Turm antippen. Mit <b>🎯</b> in der Rezeptliste merkst du dir ein Ziel. Alle anderen neuen Steine werden zu Felsen – damit baust du dein Labyrinth.</p>
   <p><b>Qualität:</b> Splitter → Rissig → Normal → Lupenrein → Perfekt → Groß (nur durch Kombinieren). Die Punkte unter dem Stein zeigen die Stufe.</p>
   <p><b>Gold:</b> Gibt es für Kills und als Zinsen nach jeder Welle (${C.interestPct} %, max. ${C.interestMax} ◆). Ausgeben kannst du es in der Bauphase für:</p>
@@ -1101,6 +1137,8 @@ function showEnd(win,e){
     <div class="menu"><button class="b big hi" data-ov="newg">Neues Spiel</button><button class="b big" data-ov="scores">Highscores</button><button class="b big" data-ov="tomain">Hauptmenü</button></div>`,()=>showMain());
 }
 const ADMIN_GROUPS=[
+  ['Flieger',[['flySpeedPct','Flieger-Tempo (%)'],['flyBow','Bogenstärke Flugroute (0 = gerade)'],['flyLoopRadius','Kreis um Checkpoint (Felder, 0 = aus)'],
+    ['airResearchPct','Luftabwehr: +% je Stufe'],['airResearchMax','Luftabwehr: max. Stufen'],['amethystAirMult','Amethyst gegen Luft (Faktor)']]],
   ['Spiel & Gegner',[['startGold','Startgold'],['lives','Leben'],['waves','Anzahl Wellen'],['creepsPerWave','Gegner pro Welle'],['spawnInterval','Abstand Gegner (s)'],['fastSpawnInterval','Abstand schnelle Gegner (s)'],
     ['hpBase','Gegner-LP in Welle 1'],['hpGrowth','LP-Faktor pro Welle'],['hpLinear','LP-Zusatz pro Welle (linear)'],['armorPerWaves','+1 Rüstung alle … Wellen'],
     ['bossHpMult','Boss-LP (× normale LP)'],['finalBossHpMult','Endboss-LP (× normale LP)'],['bossLifeCost','Leben-Verlust durch Boss']]],
@@ -1109,7 +1147,7 @@ const ADMIN_GROUPS=[
     ['interestPct','Zinsen nach jeder Welle (%)'],['interestMax','Max. Zinsen pro Welle']]],
   ['Gold ausgeben',[['removeRockCost','Fels entfernen'],['removeTowerCost','Turm entfernen'],['upgradeDmgPct','Aufwerten: +% Schaden je Stufe'],
     ['researchMax','Forschung: max. Stufen'],['researchDmgPct','Forschung: +% Schaden je Stufe'],['researchBaseCost','Forschung: Kosten Stufe 1'],['researchCostFactor','Forschung: Kostenfaktor je Stufe'],
-    ['rerollCost','Neu würfeln: Kosten'],['rerollIncrease','Neu würfeln: +Kosten je Wurf'],['extraStoneCost','Extra-Stein: Kosten'],['extraStoneIncrease','Extra-Stein: +Kosten je Kauf'],['extraStonesPerRound','Extra-Steine pro Runde'],['oldComboCost','Rezept/Kombi mit alten Türmen']]]];
+    ['rerollCost','Neu würfeln: Kosten'],['rerollIncrease','Neu würfeln: +Kosten je Wurf'],['extraStoneCost','Extra-Stein: Kosten'],['extraStoneIncrease','Extra-Stein: +Kosten je Kauf'],['extraStonesPerRound','Extra-Steine pro Runde'],['oldComboCost','Rezept/Kombi mit alten Türmen'],['downgradeCost','Herabstufen']]]];
 const ADMIN_FIELDS=ADMIN_GROUPS.flatMap(g=>g[1]);
 function showAdmin(){
   openOv(`<h2>Verwaltung</h2><div class="hint">Gegner-Werte gelten ab der nächsten Welle, Leben/Startgold/Schwierigkeit ab dem nächsten Spiel.</div><div class="form">
