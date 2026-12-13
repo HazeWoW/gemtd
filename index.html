@@ -77,6 +77,13 @@ html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font:15px/
 .chip.have{border-color:var(--green);color:#bff5d4}
 .chip.newc{border-color:var(--gold);color:#ffe7a6}
 .chip.miss{opacity:.55}
+.optb{border:1px solid #26305a;border-radius:10px;padding:6px;margin-top:6px}
+.optb.on{border-color:#5ff2ff;box-shadow:0 0 0 1px rgba(95,242,255,.25) inset}
+.optr{display:flex;gap:6px;align-items:center}
+.optr .b:first-child{flex:1}
+.eye{padding:9px 11px}
+.tg{font-style:normal;font-size:11px;color:var(--mute);margin-left:2px}
+.lnk{background:none;border:1px solid var(--sp);color:#ffe39a;border-radius:8px;padding:3px 8px;margin:2px 2px 0 0;font:700 13px inherit;font-family:inherit}
 .goal{display:flex;flex-wrap:wrap;align-items:center;gap:4px;margin:0 0 6px;font-size:13.5px}
 .upl{font-size:12.5px;color:#c9cfe2;margin-top:3px}
 table{width:100%;border-collapse:collapse;font-size:13.5px}
@@ -537,18 +544,23 @@ function towerOptions(c){
     D.upgrades.forEach(u=>{if(u.gem!==code||!D.specials[u.to])return;S.towers.filter(t=>!t.cand&&t.kind==='special'&&t.sp===u.from).forEach(t=>opts.push({kind:'upg',to:u.to,label:`⬆ ${D.specials[u.from].name} → ${D.specials[u.to].name}`,target:t,used:[t,c],sp:1}))});
   }
   if(c.kind==='special'&&!c.cand)D.upgrades.forEach(u=>{if(u.from!==c.sp||!D.specials[u.to])return;const g=pickIngr([u.gem],null,pool);if(g)opts.push({kind:'upg',to:u.to,label:`⬆ ${D.specials[u.to].name}`,target:c,used:[c,g[0]],sp:1})});
+  opts.sort((a,b)=>(b.sp?1:0)-(a.sp?1:0));
   for(const o of opts){
+    o.key=o.kind+':'+(o.out||o.to||o.n||'')+':'+o.target.id;
     o.newUsed=o.kind!=='keep'&&o.used.some(t=>t.cand);
     o.cost=o.kind!=='keep'&&o.used.some(t=>!t.cand&&(t!==o.target||o.kind!=='upg'))?C.oldComboCost:0;
     if(o.kind!=='keep'){if(o.newUsed&&!c.cand)o.label+=' (nutzt neuen Stein → Welle startet)';if(o.cost)o.label+=` · ${o.cost} ◆`}
   }
   return opts;
 }
-function possibleSpecials(){
-  const out=new Set();if(!isBuild())return[];
-  for(const t of S.towers)for(const o of towerOptions(t))if(o.sp)out.add(o.kind==='rec'?D.specials[o.out].name:'⬆ '+D.specials[o.to].name);
-  return[...out];
+function possibleList(){
+  const seen=new Map();if(!isBuild())return[];
+  for(const t of S.towers)for(const o of towerOptions(t))if(o.sp){const nm=o.kind==='rec'?D.specials[o.out].name:'⬆ '+D.specials[o.to].name;
+    const prev=seen.get(nm);if(!prev||(prev.o.newUsed&&!o.newUsed))seen.set(nm,{name:nm,id:t.id,key:o.key,o})}
+  return[...seen.values()];
 }
+function possibleSpecials(){return possibleList().map(x=>x.name)}
+function possibleLinks(){return possibleList().map(x=>`<button class="lnk" data-act="jump" data-arg="${x.id}" data-arg2="${esc(x.key)}">${esc(x.name)}</button>`).join(' ')}
 function hasSpecialOpt(c){return towerOptions(c).some(o=>o.sp)}
 let curOpts=[];
 function execOpt(o){
@@ -586,6 +598,9 @@ function doAction(a,arg,arg2){
   if(a==='upgrade')return upgradeTower(c);
   if(a==='reroll')return rerollStone(c);
   if(a==='opt')return execOpt(curOpts[+arg]);
+  if(a==='prev'){previewIdx=+arg;updatePanel();return}
+  if(a==='jump'){const tw=S._tmap.get(+arg);if(!tw)return;sel=tw.id;selRock=-1;pend=-1;const ops=towerOptions(tw);previewIdx=ops.findIndex(o=>o.key===arg2);keepPreview=true;jumpScroll=true;
+    if(cam.z>fitZ*1.05){cam.x=tw.x+.5;cam.y=tw.y+.5;clampCam()}updatePanel();return}
   if(a==='ungoal'){S.goal=null;updatePanel();save();return}
 }
 function noteSpecial(k){S.specials.push(k)}
@@ -800,6 +815,13 @@ function render(tm){
     if(goalSet&&t.kind==='gem'&&goalSet.has(t.t+t.q)){const cx=t.x+.15,cy=t.y+.15;x.fillStyle='rgba(10,14,28,.85)';x.beginPath();x.arc(cx,cy,.15,0,7);x.fill();x.strokeStyle='#5ff2ff';x.lineWidth=.035;x.beginPath();x.arc(cx,cy,.12,0,7);x.stroke();x.beginPath();x.arc(cx,cy,.06,0,7);x.stroke();x.fillStyle='#5ff2ff';x.beginPath();x.arc(cx,cy,.025,0,7);x.fill()}
   }
   if(selRock>=0&&S.grid[selRock]===1){x.strokeStyle='#fff';x.lineWidth=.07;x.strokeRect(selRock%N+.02,(selRock/N|0)+.02,.96,.96)}
+  {const pt=sel?S._tmap.get(sel):null,po=pt&&isBuild()&&curOpts[previewIdx];
+    if(po&&po.kind!=='keep'&&po.used.every(u=>S.towers.includes(u))){const g=po.target,gx=g.x+.5,gy=g.y+.5,a=.55+.45*pulse;
+      x.strokeStyle=`rgba(95,242,255,${.35+.35*a})`;x.lineWidth=.07;x.setLineDash([.18,.12]);x.lineDashOffset=-tm*1.5;
+      for(const u of po.used){if(u===g)continue;x.beginPath();x.moveTo(u.x+.5,u.y+.5);x.lineTo(gx,gy);x.stroke()}
+      x.setLineDash([]);
+      for(const u of po.used){x.strokeStyle=`rgba(95,242,255,${.5+.5*a})`;x.lineWidth=u===g?.1:.07;x.strokeRect(u.x+.03,u.y+.03,.94,.94);
+        if(u===g){x.strokeStyle='rgba(95,242,255,.45)';x.lineWidth=.05;const e=.08+.06*a;x.strokeRect(u.x-e,u.y-e,1+2*e,1+2*e)}}}}
   // Vorschau Setzen
   if(pend>=0&&S.phase==='build'){const px=pend%N,py=pend/N|0;x.fillStyle=`rgba(90,255,140,${.25+.2*pulse})`;x.fillRect(px,py,1,1);x.strokeStyle='#5aff8c';x.lineWidth=.08;x.strokeRect(px+.04,py+.04,.92,.92)}
   // Gegner
@@ -933,17 +955,18 @@ let afford=null;
 function updatePanel(){
   if(!S){panel.innerHTML='';return}
   let h='';const t=sel?S._tmap.get(sel):null;
+  {const sk0=sel+'|'+selRock+'|'+S.phase;if(sk0!==lastSelKey&&!keepPreview)previewIdx=-1;keepPreview=false}
   if(isBuild())for(const x of S.towers)x._sp=hasSpecialOpt(x);else for(const x of S.towers)x._sp=false;
   const B=(act,label,cls,dis)=>`<button class="b ${cls||''}" data-act="${act}" ${dis?'disabled':''}>${label}</button>`;
   if(S.phase==='build'){
     h+=`<div class="ttl">Bauphase · Stein ${S.placed+1} von ${S.stones}</div><div class="hint">${pend>=0?'<b>Nochmal auf das grüne Feld tippen</b> zum Setzen.':'Tippe ein freies Feld an und tippe zum Setzen nochmal darauf.'}</div>`;
     h+=`<div class="btns" style="margin:0 0 6px">${B('startnow',startArm?(S.placed?'Wirklich? Nochmal tippen → zur Auswahl':'Wirklich? Nochmal tippen → Welle startet'):`▶ Welle starten${S.placed?` (${S.placed} von ${S.stones} gesetzt)`:' (ohne Steine)'}`,'hi')}</div>`;
     h+=chanceBar();
-    const ps=possibleSpecials();if(ps.length)h+=`<div class="hint"><span class="spt">✦ Mit deinen Türmen möglich: ${ps.map(esc).join(', ')}</span></div>`;
+    const pl=possibleLinks();if(pl)h+=`<div class="hint"><span class="spt">✦ Möglich (antippen):</span> ${pl}</div>`;
     const nw=waveInfo(S.wave);h+=`<div class="hint">Nächste Welle ${S.wave}: <b>${nw.label}</b> · ${waveDesc(nw)}${nw.fly?' – fliegt direkt über die Checkpoints!':''}</div>`;
   }else if(S.phase==='choose'){
     h+=`<div class="ttl">Wähle einen deiner ${cands().length} neuen Steine</div>`;
-    if(!t||!t.cand){const sps=possibleSpecials();h+=`<div class="hint">Tippe einen neuen Stein (goldener Rahmen) an. Die übrigen werden zu Felsen.${sps.length?`<br><span class="spt">✦ Möglich: ${sps.map(esc).join(', ')}</span>`:''}</div>`}
+    if(!t||!t.cand){const pl=possibleLinks();h+=`<div class="hint">Tippe einen neuen Stein (goldener Rahmen) an. Die übrigen werden zu Felsen.${pl?`<br><span class="spt">✦ Möglich (antippen):</span> ${pl}`:''}</div>`}
   }else{
     h+=`<div class="ttl">Welle ${S.wave}: ${S.wi.label}</div><div class="hint" id="waveLine">${waveLine()}</div>`;
   }
@@ -952,7 +975,15 @@ function updatePanel(){
   curOpts=[];let tb='';
   if(t){tb+=towerCard(t);
     const bb=[];
-    if(isBuild()){curOpts=towerOptions(t);curOpts.forEach((o,i)=>bb.push(`<button class="b ${o.sp?'spb':o.hi?'hi':''}" data-act="opt" data-arg="${i}">${esc(o.label)}</button>`))}
+    if(isBuild()){curOpts=towerOptions(t);
+      if(!(previewIdx>=0&&curOpts[previewIdx]&&curOpts[previewIdx].kind!=='keep'))previewIdx=curOpts.findIndex(o=>o.kind!=='keep');
+      const ob=[];
+      curOpts.forEach((o,i)=>{const btn=`<button class="b ${o.sp?'spb':o.hi?'hi':''}" data-act="opt" data-arg="${i}">${esc(o.label)}</button>`;
+        if(o.kind==='keep'){bb.push(btn);return}
+        const chips=o.used.map(u=>{const tag=u===o.target?'Ergebnis':u.id===t.id?'dieser':u.cand?'neu':'alt';const nm=u.kind==='gem'?`${D.gems[u.t].name} ${QN[u.q]}`:st(u).name;
+          return`<span class="chip ${tag==='alt'?'have':tag==='neu'?'newc':''}"><img src="${towerUrl(u)}">${esc(nm)} <i class="tg">${tag}</i></span>`}).join('');
+        ob.push(`<div class="optb ${i===previewIdx?'on':''}"><div class="optr">${btn}<button class="b alt eye ${i===previewIdx?'hi':''}" data-act="prev" data-arg="${i}">👁</button></div><div class="ing">${chips}</div></div>`)});
+      if(ob.length)tb+=ob.join('');}
     if(isBuild()&&t.cand&&t.kind==='gem'){const c=rerollCostNow();bb.push(B('reroll',`🎲 Neu würfeln · ${c} ◆`,'alt',S.gold+1e-9<c))}
     if(isBuild()&&!t.cand){const uc=upgradeCost(t);if(uc!=null)bb.push(B('upgrade',`★ Aufwerten → Stufe ${(t.up||0)+1} · ${uc} ◆`,'hi',S.gold+1e-9<uc));else bb.push('<span class="mute">Max. aufgewertet</span>');
       bb.push(B('rmtower',removeArm===t.id?'Wirklich entfernen? Nochmal tippen':`Turm entfernen · ${C.removeTowerCost} ◆`,'danger',S.gold+1e-9<C.removeTowerCost))}
@@ -967,8 +998,9 @@ function updatePanel(){
   h+=`<div class="btns foot">${cost!=null?`<button class="b alt" data-act="lvl" ${afford?'':'disabled'}>Level ${S.level+1} · ${cost} ◆</button>`:'<span class="mute">Max. Level</span>'}${ex}<button class="b alt" data-act="research">Forschung</button><button class="b alt" data-act="recipes">Rezepte</button></div>`;
   panel.innerHTML=h;
   const sk=sel+'|'+selRock+'|'+S.phase;if(sk!==lastSelKey){panel.scrollTop=0;lastSelKey=sk}
+  if(jumpScroll){jumpScroll=false;const el=panel.querySelector('.optb.on');if(el)panel.scrollTop=Math.max(0,el.offsetTop-panel.offsetTop-60)}
 }
-let lastSelKey='';
+let lastSelKey='',previewIdx=-1,keepPreview=false,jumpScroll=false;
 panel.addEventListener('click',e=>{const b=e.target.closest('button[data-act]');if(!b||b.disabled||!S)return;doAction(b.dataset.act,b.dataset.arg,b.dataset.arg2)});
 let tickT=0,saveT=0;
 function hudTick(dt){
