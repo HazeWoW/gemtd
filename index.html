@@ -165,6 +165,8 @@ const DEFAULTS = {
   extraStoneIncrease: 50,  // +Kosten je gekauftem Extra-Stein
   extraStonesPerRound: 1,  // max. Extra-Steine pro Runde
   interestPct: 5,          // Zinsen nach jeder Welle in %
+  wpMinDist: 8,            // Freie Checkpoints: Mindestabstand zwischen Punkten (Felder)
+  wpEdge: 2,               // Freie Checkpoints: Abstand zum Kartenrand (Felder)
   interestMax: 50,         // max. Zinsen pro Welle
   oldComboCost: 0,
   downgradeCost: 20,       // Stein 1 Qualitätsstufe herabstufen
@@ -285,11 +287,14 @@ applyLayout();
 const QN=['Splitter','Rissig','Normal','Lupenrein','Perfekt','Groß'];
 const QC=['#9aa3b5','#5fd38a','#5aa8ff','#c27bff','#ffad3b','#ffd75a'];
 const N=37;
-const WP=[[3,3],[3,18],[33,18],[33,3],[18,3],[18,33],[33,33]];
+const WP_DEF=[[3,3],[3,18],[33,18],[33,3],[18,3],[18,33],[33,33]];
+let WP=WP_DEF.map(p=>p.slice());
 const WPL=['S','1','2','3','4','5','Z'];
 const NOB=new Uint8Array(N*N);
-for(const [wx,wy] of WP)for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){const x=wx+dx,y=wy+dy;if(x>=0&&y>=0&&x<N&&y<N)NOB[y*N+x]=1}
+function setWaypoints(arr){WP=arr;NOB.fill(0);for(const [wx,wy] of WP)for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){const x=wx+dx,y=wy+dy;if(x>=0&&y>=0&&x<N&&y<N)NOB[y*N+x]=1}bgCv=null;staticCv=null}
+setWaypoints(WP);
 
+var bgCv=null,staticCv=null;
 let S=null, PATH=[], FLY=[], BURN=[], ARA=[];
 let PROJ=[], PARTS=[], FTXT=[];
 let sel=0, pend=-1, paused=false, ovOpen=false, flashT=0, selRock=-1, removeArm=0, startArm=false;
@@ -401,7 +406,7 @@ function rockUrl(){return URLC.rock||(URLC.rock=rockSprite(1).toDataURL())}
 function towerUrl(t){return t.kind==='gem'?gemUrl(t.t,t.q):spUrl(t.sp)}
 
 /* Hintergrund + statische Ebene (Gelände + Felsen) */
-const CR=32;let bgCv=null,staticCv=null;
+const CR=32;
 function buildBg(){
   bgCv=mk(N*CR,(x,s)=>{
     const rnd=mulberry(42);
@@ -518,15 +523,48 @@ function waveInfo(w){
   else if(m===2&&w>2){Object.assign(r,{kind:'armored',label:'Gepanzert',spd:1.9});armor+=3+Math.floor(w/10)*2}
   r.hp=Math.max(1,Math.round(hp));r.armor=armor;r.gold=gold;return r;
 }
-function newGame(di){
-  const d=C.difficulties[di]||C.difficulties[2];
+function newGame(di,mode){
+  const d=C.difficulties[di]||C.difficulties[2];mode=mode==='free'?'free':'classic';
   lastDiff=di;LS.set('gemtd.lastDiff',di);
-  S={v:1,diffName:d.name,diffPct:d.pct,wave:1,phase:'build',lives:C.lives,gold:C.startGold,level:1,placed:0,
+  S={v:1,mode,diffName:d.name,diffPct:d.pct,wave:1,phase:mode==='free'?'setup':'build',wpSetup:[],wp:null,lives:C.lives,gold:C.startGold,level:1,placed:0,
      grid:new Array(N*N).fill(0),towers:[],nextId:1,eid:1,enemies:[],spawnLeft:0,spawnT:0,wi:null,
      kills:0,score:0,time:0,leaks:0,running:true,specials:[],research:{},stones:5,extraThis:0,extraBought:0,rerolls:0};
   PROJ=[];PARTS=[];FTXT=[];sel=0;pend=-1;selRock=-1;removeArm=0;paused=false;
+  if(mode==='free')setWaypoints(S.wpSetup);else{S.wp=WP_DEF.map(p=>p.slice());setWaypoints(S.wp)}
+  cam.z=fitZ;cam.x=cam.y=N/2;
   rebuildAll();updateHud();updatePanel();save();
-  toast('Setze deine ersten 5 Steine');
+  toast(mode==='free'?'Setze zuerst den Start':'Setze deine ersten 5 Steine');
+}
+/* ---- Freie Checkpoints ---- */
+const WPNAME=['Start','Checkpoint 1','Checkpoint 2','Checkpoint 3','Checkpoint 4','Checkpoint 5','Ziel'];
+function wpInvalid(x,y,list){
+  const m=Math.max(1,Math.round(C.wpEdge));
+  if(x<m||y<m||x>N-1-m||y>N-1-m)return`Zu nah am Kartenrand (mind. ${m} Felder)`;
+  for(const p of list)if(Math.hypot(p[0]-x,p[1]-y)<C.wpMinDist)return`Zu nah an einem anderen Punkt (mind. ${C.wpMinDist} Felder)`;
+  return'';
+}
+function setupChanged(){setWaypoints(S.wpSetup);rebuildAll();updatePanel();save()}
+function setupTap(gx,gy){
+  if(S.wpSetup.length>=7){toast('Alle Punkte gesetzt – tippe „Fertig“');return}
+  const why=wpInvalid(gx,gy,S.wpSetup);if(why){toast(why);return}
+  S.wpSetup.push([gx,gy]);burst(gx+.5,gy+.5,'#e0b84f',14,3);setupChanged();
+}
+function randomRoute(){
+  for(let tries=0;tries<200;tries++){const L=[];let ok=true;
+    for(let i=0;i<7&&ok;i++){let found=false;for(let k=0;k<400;k++){const x=Math.random()*N|0,y=Math.random()*N|0;if(!wpInvalid(x,y,L)){L.push([x,y]);found=true;break}}ok=found}
+    if(ok)return L}
+  return null;
+}
+function setupAction(a){
+  if(!S||S.phase!=='setup')return;
+  if(a==='wpundo'){S.wpSetup.pop()}
+  else if(a==='wpclear'){S.wpSetup.length=0}
+  else if(a==='wprand'){const r=randomRoute();if(!r){toast('Keine Route gefunden – Mindestabstand zu groß?');return}S.wpSetup.length=0;S.wpSetup.push(...r)}
+  else if(a==='wplast'){const r=LS.get('gemtd.lastRoute',null);if(!r||r.length!==7){toast('Noch keine gespeicherte Route');return}
+    const ok=r.every((p,i)=>!wpInvalid(p[0],p[1],r.filter((_,j)=>j!==i)));if(!ok)toast('Hinweis: Letzte Route hält die aktuellen Abstände nicht ein');
+    S.wpSetup.length=0;S.wpSetup.push(...r.map(p=>p.slice()))}
+  else if(a==='wpdone'){if(S.wpSetup.length<7)return;S.wp=S.wpSetup.map(p=>p.slice());LS.set('gemtd.lastRoute',S.wp);S.phase='build';setWaypoints(S.wp);rebuildAll();updateHud();updatePanel();save();toast('Route steht! Setze deine ersten 5 Steine');return}
+  setupChanged();
 }
 function save(){if(!S||!S.running)return;LS.set('gemtd.save',JSON.stringify(S,(k,v)=>k[0]==='_'?undefined:v))}
 function loadGame(){
@@ -534,7 +572,8 @@ function loadGame(){
   S=s;PROJ=[];PARTS=[];FTXT=[];sel=0;pend=-1;
   for(const e of S.enemies)e.dead=false;
   S.research=S.research||{};if(!S.stones)S.stones=5;S.extraThis=S.extraThis||0;S.extraBought=S.extraBought||0;S.rerolls=S.rerolls||0;
-  for(const t of S.towers)t.up=t.up||0;selRock=-1;removeArm=0;
+  for(const t of S.towers)t.up=t.up||0;selRock=-1;removeArm=0;S.mode=S.mode||'classic';
+  if(S.phase==='setup'){S.wpSetup=S.wpSetup||[];setWaypoints(S.wpSetup)}else setWaypoints((S.wp&&S.wp.length===7?S.wp:WP_DEF).map(p=>p.slice()));
   rebuildAll();updateHud();updatePanel();return true;
 }
 
@@ -796,11 +835,11 @@ function bestTower(){let b=null;for(const t of S.towers)if(!b||t.dd>b.dd)b=t;ret
 function gameEnd(win){
   S.running=false;
   if(win)S.score+=Math.round(5000*diffOf());
-  const entry={score:S.score,wave:win?C.waves:S.wave,win,diff:S.diffName,pct:S.diffPct,date:new Date().toISOString(),kills:S.kills,time:Math.round(S.time),best:bestTower()};
+  const entry={mode:S.mode||'classic',score:S.score,wave:win?C.waves:S.wave,win,diff:S.diffName,pct:S.diffPct,date:new Date().toISOString(),kills:S.kills,time:Math.round(S.time),best:bestTower()};
   const sc=LS.get('gemtd.scores',[]);sc.push(entry);sc.sort((a,b)=>b.score-a.score);LS.set('gemtd.scores',sc.slice(0,30));
   const stt=LS.get('gemtd.stats',{});
   stt.games=(stt.games||0)+1;stt.wins=(stt.wins||0)+(win?1:0);stt.kills=(stt.kills||0)+S.kills;stt.time=(stt.time||0)+Math.round(S.time);
-  stt.bestWave=stt.bestWave||{};stt.bestWave[S.diffName]=Math.max(stt.bestWave[S.diffName]||0,entry.wave);
+  stt.bestWave=stt.bestWave||{};const bk=(S.mode==='free'?'Frei · ':'')+S.diffName;stt.bestWave[bk]=Math.max(stt.bestWave[bk]||0,entry.wave);
   stt.specials=stt.specials||{};for(const k of S.specials)stt.specials[k]=(stt.specials[k]||0)+1;
   stt.leaks=(stt.leaks||0)+S.leaks;
   LS.set('gemtd.stats',stt);LS.del('gemtd.save');
@@ -829,7 +868,9 @@ function render(tm){
   if(PATH.length>1){x.setLineDash([.35,.28]);x.lineDashOffset=-tm*1.4;x.strokeStyle=nextFly?'rgba(255,255,255,.12)':'rgba(255,255,255,.32)';x.lineWidth=.1;x.beginPath();PATH.forEach((p,i)=>i?x.lineTo(p[0],p[1]):x.moveTo(p[0],p[1]));x.stroke()}
   if(nextFly){x.strokeStyle='rgba(196,120,255,.5)';x.lineWidth=.12;x.beginPath();FLY.forEach((p,i)=>i?x.lineTo(p[0],p[1]):x.moveTo(p[0],p[1]));x.stroke()}
   x.setLineDash([]);
-  for(let i=0;i<WP.length;i++){const[wx,wy]=WP[i];x.fillStyle=i===0?'rgba(255,90,90,.25)':i===WP.length-1?'rgba(90,255,140,.25)':'rgba(224,184,79,.22)';x.strokeStyle=i===0?'#ff6b6b':i===WP.length-1?'#5aff8c':'#e0b84f';x.lineWidth=.07;x.beginPath();x.arc(wx+.5,wy+.5,.62,0,7);x.fill();x.stroke()}
+  for(let i=0;i<WP.length;i++){const[wx,wy]=WP[i];x.fillStyle=i===0?'rgba(255,90,90,.25)':i===6?'rgba(90,255,140,.25)':'rgba(224,184,79,.22)';x.strokeStyle=i===0?'#ff6b6b':i===6?'#5aff8c':'#e0b84f';x.lineWidth=.07;x.beginPath();x.arc(wx+.5,wy+.5,.62,0,7);x.fill();x.stroke()}
+  if(S.phase==='setup'){const m=Math.max(1,Math.round(C.wpEdge));x.fillStyle='rgba(255,60,80,.13)';x.fillRect(0,0,N,m);x.fillRect(0,N-m,N,m);x.fillRect(0,m,m,N-2*m);x.fillRect(N-m,m,m,N-2*m);
+    x.save();x.beginPath();x.rect(0,0,N,N);x.clip();for(const p of WP){x.fillStyle='rgba(255,60,80,.13)';x.strokeStyle='rgba(255,90,110,.55)';x.lineWidth=.06;x.beginPath();x.arc(p[0]+.5,p[1]+.5,C.wpMinDist,0,7);x.fill();x.stroke()}x.restore()}
   // Auren
   for(const b of BURN){const a=.12+.06*Math.sin(tm*4);x.fillStyle=rgba(b.c,a);x.beginPath();x.arc(b.x,b.y,b.r,0,7);x.fill()}
   // Türme
@@ -915,6 +956,7 @@ cv.addEventListener('wheel',e=>{e.preventDefault();const p=rel(e);const wx=cam.x
 function onTap(sx,sy){
   if(!S||!S.running)return;
   if(paused){togglePause();return}
+  if(S.phase==='setup'){const gx=Math.floor(cam.x+(sx-W/2)/cam.z),gy=Math.floor(cam.y+(sy-H/2)/cam.z);if(gx>=0&&gy>=0&&gx<N&&gy<N)setupTap(gx,gy);return}
   const gx=Math.floor(cam.x+(sx-W/2)/cam.z),gy=Math.floor(cam.y+(sy-H/2)/cam.z);
   if(gx<0||gy<0||gx>=N||gy>=N){sel=0;pend=-1;selRock=-1;removeArm=0;updatePanel();return}
   const i=gy*N+gx;const tw=S.towers.find(t=>t.x===gx&&t.y===gy);removeArm=0;startArm=false;
@@ -985,6 +1027,13 @@ function towerCard(t){
 let afford=null;
 function updatePanel(){
   if(!S){panel.innerHTML='';return}
+  if(S.phase==='setup'){const n=S.wpSetup.length;
+    panel.innerHTML=`<div class="ttl">Route festlegen · ${n<7?`Setze: ${WPNAME[n]}`:'Alle 7 Punkte gesetzt'}</div>
+      <div class="hint">${n<7?`Tippe auf die Karte. Reihenfolge: Start → 1 → 2 → 3 → 4 → 5 → Ziel. Rot = gesperrt (mind. ${C.wpMinDist} Felder Abstand, ${Math.round(C.wpEdge)} zum Rand).`:'Passt alles? Dann los!'}</div>
+      <div class="btns">${n>=7?'<button class="b big hi" data-sa="wpdone">Fertig – Spiel starten</button>':''}
+      <button class="b alt" data-sa="wpundo" ${n?'':'disabled'}>↶ Letzten zurück</button><button class="b alt" data-sa="wpclear" ${n?'':'disabled'}>Alle löschen</button>
+      <button class="b alt" data-sa="wprand">🎲 Zufällige Route</button><button class="b alt" data-sa="wplast" ${LS.get('gemtd.lastRoute',null)?'':'disabled'}>Letzte Route</button></div>`;
+    return}
   let h='';const t=sel?S._tmap.get(sel):null;
   {const sk0=sel+'|'+selRock+'|'+S.phase;if(sk0!==lastSelKey&&!keepPreview)previewIdx=-1;keepPreview=false}
   if(isBuild())for(const x of S.towers)x._sp=hasSpecialOpt(x);else for(const x of S.towers)x._sp=false;
@@ -1034,7 +1083,7 @@ function updatePanel(){
   if(jumpScroll){jumpScroll=false;const el=panel.querySelector('.optb.on');if(el)panel.scrollTop=Math.max(0,el.offsetTop-panel.offsetTop-60)}
 }
 let lastSelKey='',previewIdx=-1,keepPreview=false,jumpScroll=false;
-panel.addEventListener('click',e=>{const b=e.target.closest('button[data-act]');if(!b||b.disabled||!S)return;doAction(b.dataset.act,b.dataset.arg,b.dataset.arg2)});
+panel.addEventListener('click',e=>{const sa=e.target.closest('button[data-sa]');if(sa&&!sa.disabled){setupAction(sa.dataset.sa);return}const b=e.target.closest('button[data-act]');if(!b||b.disabled||!S)return;doAction(b.dataset.act,b.dataset.arg,b.dataset.arg2)});
 let tickT=0,saveT=0;
 function hudTick(dt){
   tickT+=dt;saveT+=dt;if(tickT<.25)return;tickT=0;
@@ -1061,13 +1110,22 @@ function showMain(){
 }
 function showNew(){
   const has=!!LS.get('gemtd.save',null)||(S&&S.running);
-  openOv(`<h2>Schwierigkeit wählen</h2>${has?'<div class="hint">Achtung: Das laufende Spiel wird überschrieben.</div>':''}<div class="diffs">
+  openOv(`<h2>Modus wählen</h2>${has?'<div class="hint">Achtung: Das laufende Spiel wird überschrieben.</div>':''}<div class="menu">
+    <button class="b big diff ${lastMode==='classic'?'hi':''}" data-ov="mode" data-m="classic"><b>Klassisch</b><span>Feste Route wie im Original</span></button>
+    <button class="b big diff ${lastMode==='free'?'hi':''}" data-ov="mode" data-m="free"><b>Freie Checkpoints</b><span>Start, 5 Checkpoints und Ziel selbst platzieren</span></button>
+    <button class="b big" data-ov="back">Zurück</button></div>`,S&&S.running?showPause:showMain);
+}
+let lastMode=LS.get('gemtd.lastMode','classic'),newMode='classic';
+function showDiff(mode){
+  newMode=mode;lastMode=mode;LS.set('gemtd.lastMode',mode);
+  const has=!!LS.get('gemtd.save',null)||(S&&S.running);
+  openOv(`<h2>Schwierigkeit wählen</h2><div class="hint">Modus: <b>${mode==='free'?'Freie Checkpoints':'Klassisch'}</b></div>${has?'<div class="hint">Achtung: Das laufende Spiel wird überschrieben.</div>':''}<div class="diffs">
     ${C.difficulties.map((d,i)=>`<button class="b diff ${i===lastDiff?'hi':''}" data-ov="start" data-i="${i}"><b>${esc(d.name)}</b><span>${d.pct} % Gegner-LP</span></button>`).join('')}
-    </div><div class="menu"><button class="b big" data-ov="back">Zurück</button></div>`,S&&S.running?showPause:showMain);
+    </div><div class="menu"><button class="b big" data-ov="back">Zurück</button></div>`,showNew);
 }
 function showPause(){
   paused=true;updateHud();save();
-  openOv(`<h2>Pause</h2><div class="hint">Welle ${S.wave}/${C.waves} · ${esc(S.diffName)} (${S.diffPct} %) · Spielzeit ${fmtTime(S.time)} · Punkte ${fmt(S.score)}</div><div class="menu">
+  openOv(`<h2>Pause</h2><div class="hint">Welle ${S.wave}/${C.waves} · ${S.mode==='free'?'Freie Checkpoints · ':''}${esc(S.diffName)} (${S.diffPct} %) · Spielzeit ${fmtTime(S.time)} · Punkte ${fmt(S.score)}</div><div class="menu">
     <button class="b big hi" data-ov="resume">Fortsetzen</button><button class="b big" data-ov="recipes">Rezepte</button><button class="b big" data-ov="research">Forschung</button>
     <button class="b big" data-ov="help">Anleitung</button><button class="b big" data-ov="admin">Verwaltung</button>
     <button class="b big" data-ov="newg">Neues Spiel</button>
@@ -1115,9 +1173,10 @@ function showHelp(){
   <p><b>Offline:</b> Als App auf dem Home-Bildschirm läuft Gem TD ohne Internet.</p></div>
   <div class="menu"><button class="b big" data-ov="back">Zurück</button></div>`);
 }
-function showScores(){
-  const sc=LS.get('gemtd.scores',[]);
-  openOv(`<h2>Highscores</h2>${sc.length?`<table><tr><th>#</th><th>Punkte</th><th>Welle</th><th>Stufe</th><th>Datum</th></tr>${sc.slice(0,20).map((e,i)=>`<tr><td>${i+1}</td><td><b>${fmt(e.score)}</b>${e.win?' 🏆':''}</td><td>${e.wave}</td><td>${esc(e.diff)}</td><td>${new Date(e.date).toLocaleDateString('de-DE')}</td></tr>`).join('')}</table>`:'<div class="hint">Noch keine Spiele beendet.</div>'}
+function showScores(m){
+  m=m==='free'?'free':'classic';
+  const sc=LS.get('gemtd.scores',[]).filter(e=>(e.mode||'classic')===m);
+  openOv(`<h2>Highscores</h2><div class="btns" style="margin:0 0 8px"><button class="b ${m==='classic'?'hi':'alt'}" data-ov="scores" data-m="classic">Klassisch</button><button class="b ${m==='free'?'hi':'alt'}" data-ov="scores" data-m="free">Freie Checkpoints</button></div>${sc.length?`<table><tr><th>#</th><th>Punkte</th><th>Welle</th><th>Stufe</th><th>Datum</th></tr>${sc.slice(0,20).map((e,i)=>`<tr><td>${i+1}</td><td><b>${fmt(e.score)}</b>${e.win?' 🏆':''}</td><td>${e.wave}</td><td>${esc(e.diff)}</td><td>${new Date(e.date).toLocaleDateString('de-DE')}</td></tr>`).join('')}</table>`:'<div class="hint">Noch keine Spiele beendet.</div>'}
   <div class="menu"><button class="b big" data-ov="back">Zurück</button></div>`);
 }
 function showStats(){
@@ -1134,9 +1193,10 @@ function showEnd(win,e){
   openOv(`<div class="logo">${gemsRow()}<h2 style="text-align:center;margin-top:8px">${win?'🏆 Sieg!':'Niederlage'}</h2></div>
     <div class="kv"><span>Punkte</span><b>${fmt(e.score)}</b><span>Welle</span><b>${e.wave}/${C.waves}</b><span>Schwierigkeit</span><b>${esc(e.diff)}</b>
     <span>Gegner besiegt</span><b>${fmt(e.kills)}</b><span>Spielzeit</span><b>${fmtTime(e.time)}</b>${e.best?`<span>Bester Turm</span><b>${esc(e.best.name)} (${fmt(e.best.dd)})</b>`:''}</div>
-    <div class="menu"><button class="b big hi" data-ov="newg">Neues Spiel</button><button class="b big" data-ov="scores">Highscores</button><button class="b big" data-ov="tomain">Hauptmenü</button></div>`,()=>showMain());
+    <div class="menu"><button class="b big hi" data-ov="newg">Neues Spiel</button><button class="b big" data-ov="scores" data-m="${e.mode||'classic'}">Highscores</button><button class="b big" data-ov="tomain">Hauptmenü</button></div>`,()=>showMain());
 }
 const ADMIN_GROUPS=[
+  ['Freie Checkpoints',[['wpMinDist','Mindestabstand zwischen Punkten (Felder)'],['wpEdge','Abstand zum Kartenrand (Felder)']]],
   ['Flieger',[['flySpeedPct','Flieger-Tempo (%)'],['flyBow','Bogenstärke Flugroute (0 = gerade)'],['flyLoopRadius','Kreis um Checkpoint (Felder, 0 = aus)'],
     ['airResearchPct','Luftabwehr: +% je Stufe'],['airResearchMax','Luftabwehr: max. Stufen'],['amethystAirMult','Amethyst gegen Luft (Faktor)']]],
   ['Spiel & Gegner',[['startGold','Startgold'],['lives','Leben'],['waves','Anzahl Wellen'],['creepsPerWave','Gegner pro Welle'],['spawnInterval','Abstand Gegner (s)'],['fastSpawnInterval','Abstand schnelle Gegner (s)'],
@@ -1190,19 +1250,20 @@ ov.addEventListener('click',e=>{
   switch(a){
     case'cont':if(loadGame()){closeOv();paused=false;updateHud();toast('Weiter geht’s – Welle '+S.wave)}else toast('Kein Spielstand gefunden');break;
     case'newg':showNew();break;
-    case'start':closeOv();newGame(+b.dataset.i);break;
+    case'start':closeOv();newGame(+b.dataset.i,newMode);break;
+    case'mode':showDiff(b.dataset.m);break;
     case'recipes':showRecipes(false);break;
     case'help':showHelp();break;
     case'res':buyResearch(b.dataset.k);break;
     case'goal':if(S){S.goal=S.goal===b.dataset.k?null:b.dataset.k;save();updatePanel();const sy=ov.querySelector('.box').scrollTop;showRecipes(recFromPanel);ov.querySelector('.box').scrollTop=sy}break;
     case'research':showResearch(false);break;
-    case'scores':showScores();break;
+    case'scores':showScores(b.dataset.m);break;
     case'stats':showStats();break;
     case'admin':showAdmin();break;
     case'back':goBack();break;
     case'resume':closeOv();paused=false;updateHud();break;
-    case'mainmenu':save();S=null;staticCv=null;showMain();break;
-    case'tomain':S=null;staticCv=null;showMain();break;
+    case'mainmenu':save();S=null;setWaypoints(WP_DEF.map(p=>p.slice()));showMain();break;
+    case'tomain':S=null;setWaypoints(WP_DEF.map(p=>p.slice()));showMain();break;
     case'giveup':confirmTap(b,()=>gameEnd(false));break;
     case'asave':adminSave();break;
     case'adef':confirmTap(b,()=>{LS.del('gemtd.settings');LS.del('gemtd.data');loadConfig();applyLayout();SPR={};URLC={};if(S){rebuildAll();updatePanel();hudCache=''}toast('Standardwerte wiederhergestellt');showAdmin()});break;
